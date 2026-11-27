@@ -17,10 +17,33 @@ Semua perintah dijalankan dari **root repo**, kecuali disebutkan lain.
 | Podman + podman-compose | 4+ / 1.6+ | `podman --version && podman-compose --version` | Mesin ini: Podman 6.2.0 + podman-compose 1.6.0 |
 | Arduino CLI | 1.6+ | `arduino-cli version` | Mesin ini: 1.6.0 |
 | Core ESP32 | 3.3.12 | `arduino-cli core list` | `esp32:esp32` |
-| MQTT client | bebas | `mosquitto_sub -h` | Paket `mosquitto` (Fedora) atau `mosquitto-clients` (Debian/Ubuntu), atau MQTTX/MQTT Explorer |
+| MQTT client | bebas | `mosquitto_sub -h` | **Tidak terpasang di mesin ini** — pakai `podman exec kopi-mosquitto mosquitto_sub`, atau MQTTX/MQTT Explorer |
 | Browser | Chrome/Edge/Firefox terbaru | — | Untuk dashboard |
 
 > **Docker vs Podman.** Di mesin ini perintah `docker` diteruskan ke Podman (`podman-compose`). Perintah di dokumen ini tetap memakai `docker compose` agar portabel. Jika muncul error aneh dari podman-compose, jalankan `podman-compose` langsung.
+
+> **Client MQTT & `psql` tidak ada di host.** Mesin ini tidak punya paket `mosquitto` maupun `psql`. Gunakan versi di dalam container (lihat §4.3 dan §4.2). Ini bukan masalah; tidak perlu install tambahan.
+
+### 0.1 Hasil verifikasi mesin ini (M0.3)
+
+Diverifikasi 27 November 2026. Kolom ini menyatakan kondisi nyata, bukan target.
+
+| Item | Hasil |
+|---|---|
+| `docker compose` | ✅ Podman 6.2.0 + podman-compose 1.6.0; `compose config` valid |
+| PostgreSQL | ✅ `postgres:16-alpine`, healthy, PostgreSQL 16.16 |
+| Mosquitto | ✅ `eclipse-mosquitto:2`, healthy |
+| Uji pub/sub MQTT | ✅ pesan diterima subscriber |
+| Node.js / npm | ✅ 24.22.3 / 11.19.1 |
+| Arduino CLI | ✅ 1.6.0 |
+| Core ESP32 | ✅ `esp32:esp32 3.3.12` |
+| Library firmware | ✅ 8/8 terpasang |
+| Compile sketch tes | ✅ 353.448 byte (26% flash), 28.444 byte RAM |
+| Upload + serial | ✅ `/dev/ttyUSB0`, boot log lengkap |
+| Board | ESP32-D0WD-V3 rev 3.1, 240 MHz, 4 MB flash, MAC `38:3E:51:D3:78:F8` |
+| Grup user | ✅ user ada di `dialout` (akses `/dev/ttyUSB0` tanpa sudo) |
+
+Board bisa berubah MAC/tipe bila alat diganti — perbarui tabel ini.
 
 ### 1.1 Install cepat (Fedora)
 
@@ -85,6 +108,22 @@ Aturan:
 - `.env` **tidak boleh** di-commit. Sudah masuk `.gitignore`.
 - Jangan menaruh secret di kode, dokumen, atau screenshot.
 - Nilai numerik di `environment:` compose ditulis sebagai string (`"3000"`) agar kompatibel dengan podman-compose.
+- **`POSTGRES_PASSWORD` harus sama** di `.env` dan di dalam `DATABASE_URL`, jika tidak backend gagal connect.
+- Nilai yang mengandung spasi **wajib dikutip** (`DEVICE_NAME="Fermenter 01"`), jika tidak `. env` gagal.
+- Ganti `POSTGRES_PASSWORD` pada volume yang **sudah pernah jalan** akan membuat login gagal. Untuk development, reset dengan `docker compose down -v` lalu `up -d`. Jangan lakukan ini setelah ada data.
+
+#### Generate password acak
+
+```bash
+# tulis .env langsung dari .env.example dengan password acak
+PG_PW=$(openssl rand -hex 24)
+MQ_PW=$(openssl rand -hex 24)
+sed -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$PG_PW|" \
+    -e "s|^DATABASE_URL=.*|DATABASE_URL=postgresql://kopi:$PG_PW@localhost:5432/kopi?schema=public|" \
+    -e "s|^MQTT_PASSWORD=.*|MQTT_PASSWORD=$MQ_PW|" \
+    .env.example > .env
+chmod 600 .env
+```
 
 ---
 
@@ -122,21 +161,37 @@ Catatan untuk Podman di Fedora (SELinux **Enforcing**):
 docker compose exec postgres psql -U kopi -d kopi -c 'select version();'
 ```
 
+Jika `psql` tidak ada di host dan Anda ingin memakai password `.env` secara eksplisit:
+
+```bash
+set -a && . ./.env && set +a
+podman exec -e PGPASSWORD="$POSTGRES_PASSWORD" kopi-postgres psql -U kopi -d kopi -c '\dt'
+```
+
 ### 4.3 Verifikasi MQTT
+
+Client `mosquitto_pub`/`mosquitto_sub` **tidak terpasang di host mesin ini**. Jalankan dari dalam container broker.
 
 Terminal 1:
 
 ```bash
-mosquitto_sub -h localhost -p 1883 -t 'kopi/v1/#' -v
+podman exec -it kopi-mosquitto mosquitto_sub -h 127.0.0.1 -p 1883 -t 'kopi/v1/#' -v
 ```
 
 Terminal 2:
 
 ```bash
-mosquitto_pub -h localhost -p 1883 -t 'kopi/v1/fermenter-01/telemetry' -m '{"test":true}'
+podman exec kopi-mosquitto mosquitto_pub -h 127.0.0.1 -p 1883 -t 'kopi/v1/fermenter-01/telemetry' -m '{"test":true}'
 ```
 
 Pesan harus muncul di terminal 1.
+
+Jika client terpasang di host, perintah standar juga bisa dipakai:
+
+```bash
+mosquitto_sub -h localhost -p 1883 -t 'kopi/v1/#' -v
+mosquitto_pub -h localhost -p 1883 -t 'kopi/v1/fermenter-01/telemetry' -m '{"test":true}'
+```
 
 ### 4.4 Perintah container
 
@@ -329,6 +384,11 @@ Saat mematikan: hentikan backend/frontend (`Ctrl+C`), lalu `docker compose down`
 | Mosquitto restart terus: `Unable to open config file` | SELinux memblokir mount file (`Enforcing`) | Tambahkan `:ro,z` pada volume konfigurasi |
 | `docker compose` tidak dikenal | Compose v2 belum terpasang | Install plugin Compose atau pakai `podman-compose` |
 | `permission denied /dev/ttyUSB0` | User tidak masuk grup `dialout` | `sudo usermod -aG dialout $USER`, re-login |
+| Serial monitor kosong / hanya karakter aneh | Board belum reset setelah upload, atau `arduino-cli monitor` bentrok dengan pembaca lain | Tutup semua pembaca port, reset board (tombol EN), atau baca mentah: `cat /dev/ttyUSB0` |
+| `arduino-cli monitor` tidak menampilkan output | Monitor hanya menampilkan data baru; info chip muncul sekali saat boot | Reset board sambil monitor terbuka, atau tekan EN |
+| `mosquitto_sub: command not found` | Client MQTT tidak terpasang di host | Pakai `podman exec kopi-mosquitto mosquitto_sub ...` (§4.3) |
+| `psql: command not found` | Client PostgreSQL tidak terpasang di host | Pakai `docker compose exec postgres psql ...` (§4.2) |
+| `./.env: line N: ...: command not found` | Ada nilai berspasi tanpa kutip | Kutip nilainya: `DEVICE_NAME="Fermenter 01"` |
 | `arduino-cli board list` kosong | Driver CH340/CP210x belum ada atau kabel data rusak | Install driver, ganti kabel, cek port |
 | `Profile 'esp32' not found` | `sketch.yaml` tidak ada di folder sketch | Pastikan `firmware/monitoring-kopi/sketch.yaml` ada |
 | Compile gagal: library tidak ditemukan | Library belum terpasang | Install sesuai §5.1 atau jalankan profil |

@@ -223,7 +223,7 @@ Catat keputusan yang mengubah arah. Tambahkan baris baru, jangan hapus yang lama
 | Tanggal | Keputusan | Alasan |
 |---|---|---|
 | 2026-11-27 | Backend NestJS + Prisma + PostgreSQL 16 | Familiar, TypeScript, migrasi jelas |
-| 2026-11-27 | MQTT, 1 device, 1 batch | Skala tugas kuliah |
+| 2026-11-27 | MQTT, 1 device (tanpa batch) | Skala tugas kuliah |
 | 2026-11-27 | Hapus login/batch/alarm/ekspor/audit | Fokus monitoring + katup |
 | 2026-11-27 | Logika katup di firmware | Tetap aman saat internet mati |
 | 2026-11-27 | Buffer RAM 1 jam | Simpel, cukup untuk outage demo |
@@ -232,5 +232,6 @@ Catat keputusan yang mengubah arah. Tambahkan baris baru, jangan hapus yang lama
 | 2026-11-27 | Firmware via Arduino IDE; build dengan Arduino CLI | Familiar + reproducible |
 | 2026-11-27 | Task tracking markdown (`docs/TASKS.md`) | Tidak butuh GitHub Issues |
 | 2026-11-27 | Downsampling saat query, tanpa tabel agregat | Volume kecil, schema simpel |
+| 2026-11-27 | Demo di LAN; VPS/domain & Basic Auth ditunda | Akses VPS belum tersedia; keputusan menyusul, tidak memblokir M1–M3 |
 
 Cara menambah: tambahkan baris dengan tanggal, keputusan satu kalimat, dan alasan singkat.

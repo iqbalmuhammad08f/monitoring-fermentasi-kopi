@@ -38,15 +38,17 @@ Aturan:
 **AC:** `docker compose config` valid; `arduino-cli compile --profile esp32` menghasilkan build sukses.
 
 ### M0.3 Verifikasi lingkungan
-- [ ] `docker compose up -d` → postgres & mosquitto healthy
-- [ ] `mosquitto_pub`/`mosquitto_sub` saling terhubung
-- [ ] `psql` bisa connect ke database `kopi`
-- [ ] `arduino-cli core list` menampilkan `esp32:esp32 3.3.12`
-- [ ] 8 library terpasang sesuai `docs/SETUP.md` §5.1
-- [ ] Upload sketch tes ke board berhasil
-- [ ] Serial Monitor menampilkan info chip + MAC
+- [x] `docker compose up -d` → postgres & mosquitto healthy
+- [x] `mosquitto_pub`/`mosquitto_sub` saling terhubung
+- [x] `psql` bisa connect ke database `kopi`
+- [x] `arduino-cli core list` menampilkan `esp32:esp32 3.3.12`
+- [x] 8 library terpasang sesuai `docs/SETUP.md` §5.1
+- [x] Upload sketch tes ke board berhasil
+- [x] Serial Monitor menampilkan info chip + MAC
 
 **AC:** semua perintah di `docs/SETUP.md` §4 dan §5 berjalan tanpa error.
+
+> Selesai 27 Nov 2026. Hasil: ESP32-D0WD-V3 rev 3.1, 240 MHz, 4 MB flash, MAC `38:3E:51:D3:78:F8`; build 353.448 byte (26%). Rincian di `docs/SETUP.md` §0.1. Catatan: client MQTT & `psql` tidak ada di host → dipakai `podman exec`.
 
 ### M0.4 Hardware check (sebelum coding firmware)
 - [ ] Konfirmasi merk/tipe modul ADS1115 (ada level shifter/regulator onboard?)
@@ -60,10 +62,14 @@ Aturan:
 
 **AC:** semua nilai tercatat di `docs/HARDWARE.md` atau catatan terpisah; tidak ada pin 5 V ke GPIO.
 
+> **Worksheet:** isi [`docs/HARDWARE-CHECK.md`](HARDWARE-CHECK.md). Task ini tetap terbuka sampai angka ukur riil terisi.
+
 ### M0.5 Blocker yang harus diselesaikan
 - [ ] Akses VPS & domain (atau putuskan: demo di LAN)
 - [ ] Keputusan Basic Auth reverse proxy untuk demo publik
-- [ ] Deadline final dikonfirmasi
+- [x] Deadline final dikonfirmasi → **4 minggu** (M1 minggu 1, M2 minggu 2, M3 minggu 3, M4 minggu 4)
+
+> Status 27 Nov 2026: VPS/domain dan Basic Auth **ditunda** — keputusan menyusul. Rencana sementara: demo di LAN. Ini blocker deployment (M4.3), bukan blocker M1–M3.
 
 ---
 

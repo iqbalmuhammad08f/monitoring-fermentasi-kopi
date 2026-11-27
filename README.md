@@ -2,7 +2,7 @@
 
 Sistem monitoring fermentasi kopi berbasis ESP32. Alat membaca lima besaran (suhu must, suhu udara, kelembaban, pH, dan estimasi alkohol), mengirim data lewat MQTT, lalu menampilkannya di dashboard near real-time. Satu katup gas buang dikendalikan otomatis berdasarkan bacaan MQ-3 dan bisa di-override manual dari dashboard.
 
-> **Status: M0 — persiapan.** Dokumentasi dan skeleton repo sudah tersedia. Firmware, backend, dan frontend dikerjakan pada M1–M4 sesuai [`docs/TASKS.md`](docs/TASKS.md).
+> **Status: M0 — persiapan.** Dokumentasi dan skeleton repo sudah tersedia. Verifikasi lingkungan (M0.3) **lulus** 27 Nov 2026 — PostgreSQL, Mosquitto, compile/upload ESP32, dan 8 library terkonfirmasi. Berikutnya: pengukuran hardware (M0.4) lewat [`docs/HARDWARE-CHECK.md`](docs/HARDWARE-CHECK.md), lalu firmware, backend, dan frontend pada M1–M4 sesuai [`docs/TASKS.md`](docs/TASKS.md).
 
 ## Fitur MVP
 
@@ -59,6 +59,7 @@ flowchart LR
 │   ├── PRD.md
 │   ├── SETUP.md
 │   ├── HARDWARE.md
+│   ├── HARDWARE-CHECK.md        # worksheet verifikasi M0.4
 │   ├── CONVENTIONS.md
 │   ├── TASKS.md
 │   └── DEMO.md
@@ -112,6 +113,7 @@ Belum tersedia. Langkah scaffold ada di [`docs/SETUP.md`](docs/SETUP.md) dan uru
 | [`docs/PRD.md`](docs/PRD.md) | Kebutuhan produk, arsitektur, kontrak API/MQTT, aturan katup |
 | [`docs/SETUP.md`](docs/SETUP.md) | Prasyarat, instalasi, perintah harian, troubleshooting |
 | [`docs/HARDWARE.md`](docs/HARDWARE.md) | BOM, wiring, ADS1115, kalibrasi pH & MQ-3, keselamatan |
+| [`docs/HARDWARE-CHECK.md`](docs/HARDWARE-CHECK.md) | Worksheet verifikasi hardware M0.4 (tabel ukur siap-isi) |
 | [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md) | Struktur, naming, branch, commit, secrets, decision log |
 | [`docs/TASKS.md`](docs/TASKS.md) | Checklist M0–M4 + acceptance criteria + dependency |
 | [`docs/DEMO.md`](docs/DEMO.md) | Checklist pra-demo, skrip 3 menit, fallback |
