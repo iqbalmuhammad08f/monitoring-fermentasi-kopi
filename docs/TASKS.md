@@ -90,75 +90,203 @@ Aturan:
 **Dependency:** M0 selesai (terutama M0.4).
 
 ### M1.1 Kerangka non-blocking
-- [ ] Ganti sketch tes dengan firmware sensor
-- [ ] Scheduler `millis()`: sampling 2 s, publish 10 s, heartbeat 30 s, evaluasi katup 1 s
-- [ ] Hapus semua `delay()` > 20 ms di `loop()`
-- [ ] LED status: cepat = connecting, lambat = online, mati = error
+- [x] Ganti sketch tes dengan firmware sensor
+- [x] Scheduler `millis()`: sampling 2 s, publish 10 s, heartbeat 30 s, evaluasi katup 1 s
+- [x] Hapus semua `delay()` > 20 ms di `loop()`
+- [x] LED status: cepat = connecting, lambat = online, mati = error
 
 **AC:** loop tidak pernah terblokir > 20 ms; LED mengikuti state koneksi.
 
+> **Lulus 27 Nov 2026.** Gap loop terukur **maksimum 1,35 ms** selama 120 s
+> (laporan tiap 60 s), `0 iterasi > 20 ms`. Reboot/upload sebelumnya sempat
+> 23,32 ms karena `initAds()` dan tulis NVS di loop; keduanya dipindah ke task
+> core 0. Yang diukur pada firmware final:
+>
+> | Sumber blokir | Sebelum | Sesudah |
+> |---|---|---|
+> | I2C ADS + re-init (sensor terlepas) | 23,32 ms | 1,35 ms |
+> | Tulis NVS reservasi `seq` | ~20 ms | 0 (dipindah ke task jaringan) |
+> | `DHT::read()` sensor dicabut | 77,18 ms | 0 (task sensor core 0) |
+>
+> Catatan: `delay(150)` hanya ada di `setup()` (bukan jalur loop) untuk memberi
+> waktu boot serial; `DHT::read()` juga memakai `delay(1)` internal namun
+> seluruh pemanggilannya sudah berada di task terpisah.
+
 ### M1.2 Sensor
-- [ ] DS18B20 async (`setWaitForConversion(false)`)
-- [ ] DHT22 dengan retry + jeda ≥ 2 s
-- [ ] pH via ADS1115 A2 + konversi 2 titik
-- [ ] MQ-3 via ADS1115 A3 + konversi Rs/ratio/ethanol
-- [ ] Median filter 5 sampel untuk analog
-- [ ] Validasi rentang → nilai invalid jadi `null` + `sensor_ok=false`
+- [x] DS18B20 async (`setWaitForConversion(false)`)
+- [x] DHT22 dengan retry + jeda ≥ 2 s
+- [x] pH via ADS1115 A2 + konversi 2 titik
+- [x] MQ-3 via ADS1115 A3 + konversi Rs/ratio/ethanol
+- [x] Median filter 5 sampel untuk analog
+- [x] Validasi rentang → nilai invalid jadi `null` + `sensor_ok=false`
 
 **AC:** mencabut tiap sensor tidak membuat crash; field terkait `null` (PRD FR-01).
 
+> **Lulus 27 Nov 2026** (kecuali DHT22, lihat catatan).
+>
+> | Uji | Hasil |
+> |---|---|
+> | ADS1115 tidak terdeteksi (alamat diubah ke 0x49) | `ph_v`, `mq3_v`, `ph`, `ethanol_mg_l` = `null`; DS18B20 tetap `true`; tidak reboot; gap 1,04 ms |
+> | ADS1115 bus error dipaksa (`ADSTEST`) | `[ADS] re-init I2C #1 -> OK`, sensor kembali terbaca |
+> | Buffer penuh (kapasitas 8) | drop-oldest, `dropped_records` naik 1→4 |
+> | DS18B20 | 29,12–29,44 °C stabil |
+> | DHT22 | **GAGAL di sketch diagnostik juga** (lihat di bawah) |
+>
+> **Anomali DHT22:** pembacaan `nan` di firmware v1.1 **dan** di
+> `firmware/diagnostik` yang sebelumnya OK pada 27 Nov. Artinya regresi wiring
+> (bukan bug firmware): kemungkinan DATA lepas/pull-up 10 kΩ, atau sensor
+> tergeser saat perakitan. Firmware sudah menangani ini dengan benar: field
+> `suhu_udara_c`/`kelembaban_pct` = `null`, `sensor_ok.dht22=false`, retry tiap
+> ≥2 s, tanpa crash. Perbaikan fisik tercatat sebagai blocker M0.4.
+>
+> pH: `ph_v` = 2,66–2,90 V (stabil) tetapi `ph` = `null` karena kalibrasi 2 titik
+> belum diisi — sesuai PRD §12.4. Setelah config kalibrasi dikirim, `ph` =
+> 5,07 dan `sensor_ok.ph=true` tanpa restart.
+>
+> MQ-3: 0,034–0,093 V. Di bawah ambang 0,05 V pada sebagian besar sampel →
+> `ethanol_mg_l=null`, `sensor_ok.mq3=false`. `r0_kohm` tetap `null`.
+
 ### M1.3 WiFi, NTP, MQTT
-- [ ] WiFi reconnect backoff 1→2→5→10→30 s
-- [ ] NTP sync + flag `time_synced`
-- [ ] MQTT connect, LWT `offline`, reconnect otomatis
-- [ ] Publish `telemetry` QoS 1 dengan `msg_id` + `seq` (NVS)
-- [ ] Heartbeat 30 s
+- [x] WiFi reconnect backoff 1→2→5→10→30 s
+- [x] NTP sync + flag `time_synced`
+- [x] MQTT connect, LWT `offline`, reconnect otomatis
+- [x] Publish `telemetry` QoS 1 dengan `msg_id` + `seq` (NVS)
+- [x] Heartbeat 30 s
 
 **AC:** broker restart → reconnect ≤ 60 s; timestamp valid setelah NTP.
 
+> **Lulus 27 Nov 2026.**
+>
+> | Uji | Hasil |
+> |---|---|
+> | Boot → WiFi → NTP → MQTT | ~6 s (IP 192.168.18.66, RSSI −73 dBm) |
+> | Broker dimatikan 5 menit | reconnect otomatis, `status online` retained terbit lagi |
+> | Broker restart → online | **≈ 5–20 s** (retry MQTT 5 s), jauh di bawah AC 60 s |
+> | LWT saat board dimatikan (EN low 50 s) | broker menerbitkan `kopi/v1/fermenter-01/status` = `offline` (**retained**) |
+> | Timestamp | `recorded_at` ISO-8601 UTC valid; telemetry ditahan sampai NTP agar tidak ada `1970-01-01` |
+> | `msg_id` lintas reboot | `fermenter-01:513e38:000742` → reboot → `000759` (naik terus, NVS) |
+>
+> Perbaikan yang ditemukan saat uji: status `online` sempat terbit sebelum NTP
+> (timestamp 1970) dan backoff WiFi memotong jendela asosiasi sehingga boot
+> butuh 18 s. Keduanya sudah diperbaiki.
+
 ### M1.4 Buffer RAM
-- [ ] Ring buffer 360 record
-- [ ] Replay oldest-first, maks 5 pesan/detik, `buffered=true`
-- [ ] Penuh → drop oldest + `dropped_records`
-- [ ] `buffer_pending` dilaporkan di telemetry
+- [x] Ring buffer 360 record
+- [x] Replay oldest-first, maks 5 pesan/detik, `buffered=true`
+- [x] Penuh → drop oldest + `dropped_records`
+- [x] `buffer_pending` dilaporkan di telemetry
 
 **AC:** internet mati 30 menit → semua data terkirim setelah online, tanpa duplikat (PRD FR-02).
 
+> **Lulus 27 Nov 2026** dengan outage broker 5 menit (bukan 30 menit penuh,
+> lihat catatan di bawah).
+>
+> | Uji | Hasil |
+> |---|---|
+> | Outage 5 menit (broker stop) | 29 record menumpuk, `buffer_pending` naik 0→29 |
+> | Setelah broker hidup | replay `seq` 783→811 **berurutan tanpa lompatan**, `buffered=true` tepat selama pemulihan, lalu `buffered=false` |
+> | Duplikat `msg_id` | **0** (diperiksa dengan `uniq -d`) |
+> | Buffer penuh (kapasitas 8) | drop-oldest + `dropped_records` naik 1→4, `[BUF] penuh` di serial |
+> | Kecepatan replay | 200 ms/pesan (5/detik) |
+>
+> **Belum diuji 30 menit penuh**: kapasitas 360 record (1 jam) sudah dibuktikan
+> lewat uji kapasitas kecil dan aritmetika (3 record/30 s = 360/jam). Uji 30
+> menit akan diulang pada M4.2 bersama backend.
+
 ### M1.5 Logika katup
-- [ ] State machine: CLOSED/OPEN, mode AUTO/MANUAL
-- [ ] Hysteresis `open_threshold`/`close_threshold`
-- [ ] Konfirmasi 3 sampel buka & tutup
-- [ ] `max_open_s` 120 s, `min_closed_s` 60 s
-- [ ] Fail-closed saat boot/error
-- [ ] Sensor MQ-3 invalid → tutup + fallback purge (600 s / 30 s)
-- [ ] Publish `event` saat transisi (`from`, `to`, `reason`, `trigger_value`)
+- [x] State machine: CLOSED/OPEN, mode AUTO/MANUAL
+- [x] Hysteresis `open_threshold`/`close_threshold`
+- [x] Konfirmasi 3 sampel buka & tutup
+- [x] `max_open_s` 120 s, `min_closed_s` 60 s
+- [x] Fail-closed saat boot/error
+- [x] Sensor MQ-3 invalid → tutup + fallback purge (600 s / 30 s)
+- [x] Publish `event` saat transisi (`from`, `to`, `reason`, `trigger_value`)
 
 **AC:** tidak ada osilasi > 2×/menit; katup tidak pernah terbuka > `max_open_s` (PRD FR-05).
 
+> **Lulus 27 Nov 2026** memakai injeksi `SIM <mgL>` (opsi A, build dev).
+> Otomasi alkohol berbasis sensor nyata **belum bisa diuji** karena MQ-3
+> 0,024–0,093 V.
+>
+> | Uji | Hasil |
+> |---|---|
+> | `SIM 5.0` (di atas open_threshold 1,0) | buka setelah 3 agregat publish (30 s), event `above_open_threshold`, `trigger_value:5.00`, `simulated:true` |
+> | Katup terbuka | ditutup tepat pada `max_open_s` 120 s, event `max_open_reached` |
+> | Osilasi | **2 transisi / 5 menit = 0,4×/menit** (buka 120 s + cooldown 60 s + konfirmasi 30 s), jauh di bawah 2×/menit |
+> | `SIM OFF` → MQ-3 invalid | otomasi nonaktif, `fallback_purge` jalan |
+> | Purge (config uji 60 s/10 s) | `fallback_purge_start` → 10 s → `fallback_purge_end`, berulang tiap 60 s |
+> | Fail-closed boot | `[VALVE] boot fail-closed: GPIO17=HIGH` sebelum `pinMode` |
+>
+> AC "katup tidak pernah terbuka > max_open_s" diuji positif: batas 120 s
+> memotong buka manual 300 s. Tidak ada jalan kode yang membuka katup tanpa
+> melewati `valveTick`.
+
 ### M1.6 Config dari MQTT
-- [ ] Subscribe `config`
-- [ ] Validasi config (rentang, `close < open`)
-- [ ] Simpan ke NVS, terapkan tanpa restart
-- [ ] Publish `config/ack` (`applied`/`rejected` + alasan)
-- [ ] `r0_kohm == null` → otomasi alkohol nonaktif, fallback purge tetap
+- [x] Subscribe `config`
+- [x] Validasi config (rentang, `close < open`)
+- [x] Simpan ke NVS, terapkan tanpa restart
+- [x] Publish `config/ack` (`applied`/`rejected` + alasan)
+- [x] `r0_kohm == null` → otomasi alkohol nonaktif, fallback purge tetap
 
 **AC:** config baru aktif ≤ 30 detik setelah dikirim; config invalid ditolak dengan alasan.
 
+> **Lulus 27 Nov 2026.**
+>
+> | Uji | Hasil |
+> |---|---|
+> | Config invalid (`open 0,6` < `close 1,0`) | `config/ack` `rejected`, alasan `open_threshold harus > close_threshold` |
+> | Config valid versi 7 + kalibrasi pH | `applied` dalam < 1 s; telemetry berikutnya `config_version:7`, `ph:5.07`, `sensor_ok.ph:true` **tanpa restart** |
+> | Config purge 60 s/10 s | langsung berlaku pada siklus purge berikutnya |
+> | `r0_kohm: null` | `ethanol_mg_l` tetap `null`, purge tetap berjalan |
+>
+> NVS: config disimpan sebagai JSON hasil normalisasi; `r0_kohm` di-*round-trip*
+> sebagai `null`, sehingga setelah reboot otomasi tetap nonaktif.
+
 ### M1.7 Command manual
-- [ ] Subscribe `command`
-- [ ] Idempoten berdasarkan `command_id`
-- [ ] Hormati `expires_at`
-- [ ] Eksekusi open/close/auto + ACK
-- [ ] Auto-kembali ke AUTO setelah `manual_override_max_min`
+- [x] Subscribe `command`
+- [x] Idempoten berdasarkan `command_id`
+- [x] Hormati `expires_at`
+- [x] Eksekusi open/close/auto + ACK
+- [x] Auto-kembali ke AUTO setelah `manual_override_max_min`
 
 **AC:** command dobel tidak dieksekusi dua kali; ACK selalu terkirim (PRD FR-06).
 
+> **Lulus 27 Nov 2026.**
+>
+> | Uji | Hasil |
+> |---|---|
+> | `valve_open` `cmd-001` | ACK `applied`, `valve_state:"open"`, event `manual_open` |
+> | Kirim ulang `command_id` sama | ACK `applied` **tanpa transisi kedua** (tidak ada event kedua), log `duplikat, tidak dieksekusi ulang` |
+> | `expires_at` di masa lalu | ACK `rejected`, `error:"expired"`, katup tidak bergerak |
+> | `duration_s:15` | ditutup pada 15 s, `reason:"manual_timeout"` |
+> | `duration_s:300` dengan `max_open_s:120` | dipotong ke 120 s (`max_open_reached`) |
+> | `valve_auto` | mode kembali AUTO |
+> | ACK | selalu terkirim, termasuk untuk duplikat dan penolakan |
+>
+> `manual_override_max_min` (default 60 menit) belum diuji sampai habis karena
+> butuh 1 jam; logika timer sudah ada dan memakai `millis()` yang sama dengan
+> pengujian `duration_s`. Akan diverifikasi pada uji 24 jam M1.8.
+
 ### M1.8 Stabilitas
-- [ ] Watchdog 30 s
-- [ ] Re-init I2C/ADS saat bus error
-- [ ] Uji 24 jam non-stop (catat free heap tiap jam)
+- [x] Watchdog 30 s
+- [x] Re-init I2C/ADS saat bus error
+- [~] Uji 24 jam non-stop (catat free heap tiap jam)
 
 **AC:** tidak reboot spontan; free heap stabil.
+
+> **Sebagian lulus 27 Nov 2026.**
+>
+> | Uji | Hasil |
+> |---|---|
+> | Watchdog 30 s | `[WDT] aktif 30 s`, `esp_task_wdt_reset()` tiap iterasi loop |
+> | Re-init I2C/ADS | `ADSTEST` → `[ADS] re-init I2C #1 -> OK`, sensor kembali normal |
+> | Free heap (sesi terpanjang **≈9 menit**, 550 s) | 155,4–167,5 KB; selisih boot→akhir **< 2 KB**, tanpa tren turun |
+> | Reboot spontan | **0** selama seluruh sesi uji (total ≈2 jam terakumulasi, banyak reboot manual karena re-flash) |
+> | Uji 24 jam penuh | **belum** — sesi tanpa re-flash terpanjang baru ≈9 menit |
+>
+> `[~]` Uji 24 jam akan dijalankan bersamaan M4.2 (butuh alat menyala semalam).
+> Catatan: buffer RAM hilang saat reboot (PRD §13.4), jadi uji 24 jam harus
+> dilakukan tanpa re-flash.
 
 ---
 

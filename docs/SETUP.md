@@ -263,27 +263,85 @@ cp config.h.example config.h
 
 Isi `config.h`:
 
-- `WIFI_SSID`, `WIFI_PASSWORD`
-- `MQTT_HOST` = IP host yang menjalankan Mosquitto (bukan `localhost`)
-- `MQTT_USERNAME`, `MQTT_PASSWORD`
+- `WIFI_SSID`, `WIFI_PASSWORD` — ESP32 **hanya 2,4 GHz**. SSID 5 GHz tidak akan terlihat.
+- `MQTT_HOST` = IP host yang menjalankan Mosquitto di LAN (bukan `localhost`)
+- `MQTT_USERNAME`, `MQTT_PASSWORD` — kosongkan selama broker masih `allow_anonymous true` (M2.5)
 - `DEVICE_ID` = `fermenter-01`
 
 `config.h` masuk `.gitignore`. Jangan commit.
 
-> Sketch yang ada sekarang masih **tes ESP32** (info chip + LED) dan belum memakai `config.h`. File ini disiapkan untuk M1.
+Tanpa `config.h`, compile berhenti dengan:
+
+```text
+#error "config.h belum ada. Salin firmware/monitoring-kopi/config.h.example menjadi config.h ..."
+```
+
+Nilai non-rahasia (pin, interval, kapasitas buffer) punya default di `settings.h`
+dan **boleh** ditimpa dari `config.h`.
+
+> Build dev mengaktifkan perintah serial `SIM`/`CAL`/`ADSTEST`. Untuk build
+> production tambahkan `-DKOPI_DEV_FEATURES=0` lewat `--build-property`.
 
 ### 5.4 Upload & monitor
 
 ```bash
 arduino-cli board list
-arduino-cli compile --profile esp32 firmware/monitoring-kopi
-arduino-cli upload --profile esp32 -p /dev/ttyUSB0 firmware/monitoring-kopi
+arduino-cli compile --profile esp32 --build-path /tmp/kopi-m1 firmware/monitoring-kopi
+arduino-cli upload  --profile esp32 --build-path /tmp/kopi-m1 -p /dev/ttyUSB0 firmware/monitoring-kopi
 arduino-cli monitor -p /dev/ttyUSB0 -c baudrate=115200
 ```
 
 Port bisa `/dev/ttyUSB0` (CP210x/CH340) atau `/dev/ttyACM0` (native USB). Hentikan monitor dengan `Ctrl+C`.
 
-### 5.5 Izin port serial
+> **Catatan mesin ini:** `arduino-cli monitor` tidak menghasilkan output.
+> Pakai `tools/serial-monitor.py` (urutan reset: DTR deassert → RTS assert →
+> tunggu 0,2 s → RTS deassert). Urutan salah membuat board masuk download mode.
+
+### 5.5 Perintah serial firmware v1.1
+
+| Perintah | Fungsi |
+|---|---|
+| `STATUS` | Ringkasan sensor, katup, buffer, koneksi, heap |
+| `CFG` | Cetak config aktif (JSON, format PRD §12.4) |
+| `SLOPE` | Cek slope kalibrasi pH (target 0,15–0,22 V/pH) |
+| `VALVE ON\|OFF\|AUTO` | Uji katup lewat antrean yang sama dengan MQTT |
+| `SIM <mgL>` / `SIM OFF` | **Dev only.** Injeksi alkohol virtual untuk uji M1.5 |
+| `CAL1 <pH>` / `CAL2 <pH>` | **Dev only.** Tangkap A2 sebagai titik kalibrasi |
+| `ADSTEST` | **Dev only.** Paksa bus error ADS untuk uji re-init I2C |
+| `HELP` | Daftar perintah |
+
+### 5.6 Verifikasi tanpa backend (M1)
+
+```bash
+# 1. Subscriber semua topik
+podman exec -it kopi-mosquitto mosquitto_sub -h 127.0.0.1 -t 'kopi/v1/#' -v
+
+# 2. Kirim config valid (retained) — harus dibalas config/ack applied
+podman exec kopi-mosquitto mosquitto_pub -h 127.0.0.1 -t 'kopi/v1/fermenter-01/config' -m '{
+  "schema":1,"version":7,
+  "calibration":{"ph":{"v1":3.040,"ph1":4.01,"v2":2.530,"ph2":6.86}},
+  "valve":{"open_threshold":1.0,"close_threshold":0.6}
+}'
+
+# 3. Kirim config invalid — harus rejected + alasan
+podman exec kopi-mosquitto mosquitto_pub -h 127.0.0.1 -t 'kopi/v1/fermenter-01/config' -m '{
+  "version":1,"valve":{"open_threshold":0.6,"close_threshold":1.0}
+}'
+
+# 4. Perintah manual + ACK
+podman exec kopi-mosquitto mosquitto_pub -h 127.0.0.1 -t 'kopi/v1/fermenter-01/command' -m '{
+  "schema":1,"command_id":"cmd-001","type":"valve_open","params":{"duration_s":15}
+}'
+
+# 5. Uji LWT: cabut daya board, tunggu keepalive → status "offline" retained
+podman exec kopi-mosquitto mosquitto_sub -h 127.0.0.1 -t 'kopi/v1/fermenter-01/status' -v
+```
+
+Hasil yang diharapkan: telemetry tiap 10 s sesuai PRD §12.2, `heartbeat` tiap
+30 s di topik `event`, `msg_id` naik terus setelah reboot, dan buffer diputar
+`oldest-first` dengan `buffered=true` setelah broker/WiFi kembali.
+
+### 5.7 Izin port serial
 
 ```bash
 sudo usermod -aG dialout "$USER"
@@ -292,7 +350,7 @@ sudo usermod -aG dialout "$USER"
 
 Cek grup: `groups`.
 
-### 5.6 Board di Arduino IDE
+### 5.8 Board di Arduino IDE
 
 - Board: **ESP32 Dev Module** (`esp32:esp32:esp32`)
 - Upload speed: 921600 (turunkan ke 115200 bila gagal)
@@ -362,8 +420,10 @@ Saat mematikan: hentikan backend/frontend (`Ctrl+C`), lalu `docker compose down`
 | Lihat status | `docker compose ps` |
 | Log broker | `docker compose logs -f mosquitto` |
 | Masuk psql | `docker compose exec postgres psql -U kopi -d kopi` |
-| Build firmware | `arduino-cli compile --profile esp32 firmware/monitoring-kopi` |
-| Upload firmware | `arduino-cli upload --profile esp32 -p /dev/ttyUSB0 firmware/monitoring-kopi` |
+| Build firmware | `arduino-cli compile --profile esp32 --build-path /tmp/kopi-m1 firmware/monitoring-kopi` |
+| Upload firmware | `arduino-cli upload --profile esp32 --build-path /tmp/kopi-m1 -p /dev/ttyUSB0 firmware/monitoring-kopi` |
+| Serial (mesin ini) | `python3 tools/serial-monitor.py 30` |
+| Lihat topik MQTT | `podman exec kopi-mosquitto mosquitto_sub -h 127.0.0.1 -t 'kopi/v1/#' -v` |
 | Serial monitor | `arduino-cli monitor -p /dev/ttyUSB0 -c baudrate=115200` |
 | Cek port alat | `arduino-cli board list` |
 | Test broker | `mosquitto_pub -h localhost -t test -m ok` |

@@ -2,7 +2,9 @@
 
 Sistem monitoring fermentasi kopi berbasis ESP32. Alat membaca lima besaran (suhu must, suhu udara, kelembaban, pH, dan estimasi alkohol), mengirim data lewat MQTT, lalu menampilkannya di dashboard near real-time. Satu katup gas buang dikendalikan otomatis berdasarkan bacaan MQ-3 dan bisa di-override manual dari dashboard.
 
-> **Status: M0 — persiapan.** Dokumentasi dan skeleton repo sudah tersedia. Verifikasi lingkungan (M0.3) **lulus** 27 Nov 2026 — PostgreSQL, Mosquitto, compile/upload ESP32, dan 8 library terkonfirmasi. Pengukuran hardware (M0.4) sudah dijalankan lewat [`firmware/diagnostik`](firmware/diagnostik): **wiring I2C/DS18B20/DHT22 sehat**, tetapi **MQ-3 perlu perbaikan** (0,0244 V, di bawah ambang 0,05 V) dan **pH perlu kalibrasi 2 titik**. Detail di [`docs/HARDWARE-CHECK.md`](docs/HARDWARE-CHECK.md). Berikutnya: M1 firmware.
+> **Status: M1 — firmware v1.1.** Firmware sensor + MQTT sudah berjalan di alat: telemetry 10 s sesuai PRD §12.2, buffer RAM 360 record dengan replay `oldest-first`, state machine katup AUTO/MANUAL, config & command dari MQTT, watchdog 30 s. Loop terukur **< 2 ms** (AC < 20 ms). Hasil uji per task ada di [`docs/TASKS.md`](docs/TASKS.md).
+>
+> Dua blocker hardware masih terbuka dan **tidak** menghalangi M2: **MQ-3** 0,024–0,093 V (di bawah ambang 0,05 V → otomasi alkohol nonaktif, fallback purge jalan) dan **pH** belum dikalibrasi 2 titik. **DHT22** juga regresi saat uji terakhir (gagal di sketch diagnostik juga → periksa wiring/pull-up). Detail di [`docs/HARDWARE-CHECK.md`](docs/HARDWARE-CHECK.md).
 
 ## Fitur MVP
 
@@ -56,6 +58,7 @@ flowchart LR
 ├── firmware/
 │   ├── monitoring-kopi/        # sketch Arduino + sketch.yaml (M1)
 │   └── diagnostik/             # alat uji hardware M0.4 (bukan produksi)
+├── tools/                      # skrip bantu (serial monitor, dsb.)
 ├── docs/
 │   ├── PRD.md
 │   ├── SETUP.md
@@ -95,13 +98,25 @@ mosquitto_pub -h localhost -t 'kopi/v1/fermenter-01/telemetry' -m '{"test":true}
 
 ```bash
 cd firmware/monitoring-kopi
-cp config.h.example config.h      # isi WiFi + kredensial MQTT
-arduino-cli compile --profile esp32 .
-arduino-cli upload --profile esp32 -p /dev/ttyUSB0 .
+cp config.h.example config.h      # isi WiFi + MQTT_HOST (IP host di LAN)
+arduino-cli compile --profile esp32 --build-path /tmp/kopi-m1 .
+arduino-cli upload  --profile esp32 --build-path /tmp/kopi-m1 -p /dev/ttyUSB0 .
 arduino-cli monitor -p /dev/ttyUSB0 -c baudrate=115200
 ```
 
-Sketch yang ada sekarang masih **sketch tes ESP32** (info chip + LED). Firmware sensor/MQTT ditulis di M1.
+Firmware v1.1 membaca 5 sensor, publish telemetry tiap 10 s, heartbeat 30 s,
+buffer 360 record, dan menjalankan logika katup. Perintah serial `STATUS`,
+`CFG`, `SLOPE`, `VALVE`, serta `SIM`/`CAL`/`ADSTEST` (dev only) dijelaskan di
+[`docs/SETUP.md`](docs/SETUP.md) §5.
+
+> Di mesin ini `arduino-cli monitor` tidak menghasilkan output; pakai
+> `python3 tools/serial-monitor.py 30`.
+
+Verifikasi MQTT tanpa backend:
+
+```bash
+podman exec kopi-mosquitto mosquitto_sub -h 127.0.0.1 -t 'kopi/v1/#' -v
+```
 
 Untuk memverifikasi wiring dan mengisi [`docs/HARDWARE-CHECK.md`](docs/HARDWARE-CHECK.md), pakai sketch diagnostik:
 

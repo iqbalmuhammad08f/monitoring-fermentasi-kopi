@@ -233,5 +233,11 @@ Catat keputusan yang mengubah arah. Tambahkan baris baru, jangan hapus yang lama
 | 2026-11-27 | Task tracking markdown (`docs/TASKS.md`) | Tidak butuh GitHub Issues |
 | 2026-11-27 | Downsampling saat query, tanpa tabel agregat | Volume kecil, schema simpel |
 | 2026-11-27 | Demo di LAN; VPS/domain & Basic Auth ditunda | Akses VPS belum tersedia; keputusan menyusul, tidak memblokir M1–M3 |
+| 2026-11-27 | Firmware memakai injeksi alkohol virtual lewat perintah serial `SIM <mgL>` (opsi A) untuk uji M1.5, hanya aktif bila `KOPI_DEV_FEATURES=1`; build production memakai `-DKOPI_DEV_FEATURES=0` | MQ-3 unit ini 0,024–0,093 V sehingga otomasi alkohol berbasis sensor nyata tidak bisa diuji; `SIM` membuktikan state machine, konfirmasi 3 sampel, `max_open_s`, dan event tanpa memalsukan data sensor. Event diberi `simulated:true` agar tidak tertukar dengan data nyata |
+| 2026-11-27 | Semua akuisisi sensor (ADS1115, DHT22, DS18B20) dan I/O jaringan berjalan di task core 0; loop core 1 hanya membaca snapshot | Terukur: `DHT::read()` memblokir 77 ms saat sensor dicabut dan `initAds()` 23 ms saat ADS terlepas. AC M1.1 (<20 ms) hanya bisa dipenuhi dengan memisahkan task |
+| 2026-11-27 | `seq` di NVS direservasi per blok 32 dan ditulis oleh task jaringan, bukan loop | Tulis flash ~20 ms melanggar AC M1.1; reservasi blok menghindari aus flash (8640 tulis/hari turun jadi ~270) sekaligus menjamin `seq` tidak mundur setelah reboot |
+| 2026-11-27 | `sensor_ok` mengikuti AC M1.2: `false` bila field yang dikirim `null` (termasuk karena belum terkalibrasi) | pH/MQ-3 yang belum dikalibrasi memang mengirim `null`; dashboard menampilkan "sensor error / belum terkalibrasi", bukan angka palsu |
+| 2026-11-27 | Telemetry ditahan sampai NTP sinkron; record pra-NTP menyimpan `epoch=0` dan direkonstruksi dari uptime saat replay | Tanpa ini `recorded_at` bisa `1970-01-01` dan merusak urutan data di backend |
+| 2026-11-27 | Perintah dev `ADSTEST` menambah scope kecil: memaksa bus error ADS untuk membuktikan re-init I2C | Jalur re-init tidak bisa dipicu tanpa mencabut kabel fisik di tengah uji; perintah ini hanya ada di build dev |
 
 Cara menambah: tambahkan baris dengan tanggal, keputusan satu kalimat, dan alasan singkat.
