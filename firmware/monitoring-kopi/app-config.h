@@ -90,8 +90,11 @@ RuntimeConfig configSnapshot();
 ConfigApplyResult configApplyJson(const char* json, size_t len, char* errOut,
                                   size_t errOutLen, uint32_t* appliedVersion);
 
-// Default PRD §10.2 dalam bentuk JSON (dipakai juga oleh oke/ack).
+// Default PRD §10.2 dalam bentuk JSON.
 const char* configDefaultJson();
+
+// Config AKTIF dalam bentuk JSON (untuk perintah serial CFG).
+const char* configActiveJson();
 
 // Dipanggil dari task jaringan: menyimpan config yang menunggu ke NVS.
 void configFlushPending();

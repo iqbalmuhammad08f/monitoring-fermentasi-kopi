@@ -149,7 +149,7 @@ void handleCommand(char* line) {
   } else if (!strcmp(cmd, "STATUS")) {
     printStatus();
   } else if (!strcmp(cmd, "CFG")) {
-    Serial.printf("%s\n", configDefaultJson());
+    Serial.printf("%s\n", configActiveJson());
   } else if (!strcmp(cmd, "VALVE")) {
     char sub[8] = {0};
     sscanf(rest, "%7s", sub);

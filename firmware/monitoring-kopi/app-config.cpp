@@ -310,6 +310,14 @@ void configFlushPending() {
   saveToNvs(g_pendingConfig);
 }
 
+const char* configActiveJson() {
+  static char buf[CONFIG_JSON_MAX];
+  JsonDocument doc;
+  configToJson(configSnapshot(), doc);
+  serializeJson(doc, buf, sizeof(buf));
+  return buf;
+}
+
 const char* configDefaultJson() {
   static RuntimeConfig dflt;
   static JsonDocument doc;
