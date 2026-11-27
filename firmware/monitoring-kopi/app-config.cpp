@@ -228,8 +228,18 @@ void jsonToConfig(JsonDocument& doc, RuntimeConfig* out) {
   if (hw["mq3_divider_ratio"].is<float>() || hw["mq3_divider_ratio"].is<int>())
     out->mq3DividerRatio = hw["mq3_divider_ratio"].as<float>();
 
-  readPhCalibration(doc["calibration"]["ph"], &out->ph);
-  readMq3Calibration(doc["calibration"]["mq3"], &out->mq3);
+  // Merge semantik: hanya blok yang BENAR-BENAR ADA di payload yang menimpa.
+  // Tanpa cek containsKey(), config parsial (mis. hanya valve) akan menghapus
+  // kalibrasi pH/R0 yang sudah tersimpan.
+  JsonVariantConst calibration = doc["calibration"];
+  if (calibration.is<JsonObjectConst>()) {
+    if (calibration.containsKey("ph")) {
+      readPhCalibration(calibration["ph"], &out->ph);
+    }
+    if (calibration.containsKey("mq3")) {
+      readMq3Calibration(calibration["mq3"], &out->mq3);
+    }
+  }
   readThresholds(doc["thresholds"], &out->thresholds);
   readValve(doc["valve"], &out->valve);
 }

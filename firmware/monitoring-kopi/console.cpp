@@ -42,10 +42,15 @@ void printStatus() {
                 (unsigned long)(millis() / 1000),
                 (unsigned long)ESP.getFreeHeap(), (int)netRssi(),
                 netStateName(netState()));
-  Serial.printf("ADS %s | DS18B20 %s | DHT22 %s (fail %u)\n",
+  // Status diturunkan dari nilai snapshot, bukan okMask: okMask hanya dihitung
+  // saat membentuk record telemetry (di loop), jadi selalu 0 di sini.
+  const bool dhtOk = !isnan(s.airC) && !isnan(s.humidityPct);
+  Serial.printf("ADS %s | DS18B20 %s | DHT22 %s (fail %u) | pH %s | MQ3 %s\n",
                 s.adsPresent ? "OK" : "GAGAL",
-                s.dsPresent ? "OK" : "GAGAL",
-                (s.okMask & OK_DHT22) ? "OK" : "GAGAL", s.dhtFailStreak);
+                s.dsPresent ? "OK" : "GAGAL", dhtOk ? "OK" : "GAGAL",
+                s.dhtFailStreak,
+                isnan(s.ph) ? "null" : "terkalibrasi",
+                isnan(s.ethanolMgL) ? "r0 null" : "OK");
   // Format manual ke buffer tetap: tidak ada String dinamis (CONVENTIONS §5).
   char mustText[12], airText[12], rhText[12], phText[12], etohText[12];
   char phVText[12], mq3VText[12];
