@@ -320,6 +320,10 @@ Aturan:
 > | Gap loop selama soak | 11,06 ms stabil (tanpa tulis flash); satu anomali 67,62 ms sekali di awal sesi, lihat M1.1 |
 > | Uji 24 jam penuh | **belum** — sesi tanpa re-flash terpanjang baru 31 menit |
 >
+> **Build production** `-DKOPI_DEV_FEATURES=0` diverifikasi compile bersih
+> (1.039.738 byte, 2,7 KB lebih kecil) dan seluruh string perintah dev
+> (`SIM`/`CAL`/`ADSTEST`) hilang dari binary — tidak bisa dipakai di lapangan.
+>
 > `[~]` Uji 24 jam akan dijalankan bersamaan M4.2 (butuh alat menyala semalam).
 > Catatan: buffer RAM hilang saat reboot (PRD §13.4), jadi uji 24 jam harus
 > dilakukan tanpa re-flash.
