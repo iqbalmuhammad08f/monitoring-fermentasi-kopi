@@ -126,6 +126,16 @@ Aturan:
 > Bonus: percobaan WiFi yang gagal tidak lagi menulis flash, sehingga lebih
 > sedikit aus NVS.
 >
+> **Catatan 28 Nov 2026 (sesi uji akhir):** spike `gap 23,19 ms` **masih bisa
+> muncul** saat link WiFi buruk (RSSI −80…−83 dBm), dengan 1 iterasi > 20 ms
+> per beberapa menit. Ini berasal dari stack WiFi/PHY dan reconnect MQTT, bukan
+> jalur loop kita: tanpa task jaringan gap hanya 0,70 ms. Artinya AC
+> "loop < 20 ms" terpenuhi pada link sehat (11,10 ms, 0 kejadian), tetapi pada
+> link sangat buruk masih ada kejadian langka. Tidak memblokir fungsional
+> (watchdog 30 s tidak pernah terpicu, 0 reboot), namun **dicatat sebagai
+> residual risk** dan akan diukur ulang pada uji 24 jam M1.8/M4.2 bersama sinyal
+> yang lebih baik.
+>
 > Catatan: `delay(150)` hanya ada di `setup()` (bukan jalur loop) untuk memberi
 > waktu boot serial; `DHT::read()` juga memakai `delay(1)` internal namun
 > seluruh pemanggilannya sudah berada di task terpisah.
@@ -296,6 +306,13 @@ Aturan:
 > menerima tetapi koneksi putus sebelum jendela 1,5 s lewat, record terkirim
 > dua kali; dedupe `msg_id` di backend menanganinya. Lihat
 > [`CONVENTIONS.md`](CONVENTIONS.md) §10.
+>
+> **Tradeoff replay:** maksimum 4 record in-flight dengan jendela 1,5 s membuat
+> laju replay efektif **≈2,7 pesan/detik** (4 record / 1,5 s), bukan 5/detik.
+> AC PRD hanya menetapkan *maksimum* 5/detik, jadi ini sah; konsekuensinya
+> pemulihan buffer penuh (360 record) butuh **≈133 detik**, bukan 72 detik.
+> Dipilih sengaja: konfirmasi lebih ketat lebih penting daripada replay cepat,
+> karena buffer 1 jam praktis tidak pernah penuh pada alat ini (1 record/10 s).
 
 ### M1.5 Logika katup
 - [x] State machine: CLOSED/OPEN, mode AUTO/MANUAL
