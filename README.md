@@ -2,7 +2,7 @@
 
 Sistem monitoring fermentasi kopi berbasis ESP32. Alat membaca lima besaran (suhu must, suhu udara, kelembaban, pH, dan estimasi alkohol), mengirim data lewat MQTT, lalu menampilkannya di dashboard near real-time. Satu katup gas buang dikendalikan otomatis berdasarkan bacaan MQ-3 dan bisa di-override manual dari dashboard.
 
-> **Status: M0 — persiapan.** Dokumentasi dan skeleton repo sudah tersedia. Verifikasi lingkungan (M0.3) **lulus** 27 Nov 2026 — PostgreSQL, Mosquitto, compile/upload ESP32, dan 8 library terkonfirmasi. Berikutnya: pengukuran hardware (M0.4) lewat [`docs/HARDWARE-CHECK.md`](docs/HARDWARE-CHECK.md), lalu firmware, backend, dan frontend pada M1–M4 sesuai [`docs/TASKS.md`](docs/TASKS.md).
+> **Status: M0 — persiapan.** Dokumentasi dan skeleton repo sudah tersedia. Verifikasi lingkungan (M0.3) **lulus** 27 Nov 2026 — PostgreSQL, Mosquitto, compile/upload ESP32, dan 8 library terkonfirmasi. Pengukuran hardware (M0.4) sudah dijalankan lewat [`firmware/diagnostik`](firmware/diagnostik): **wiring I2C/DS18B20/DHT22 sehat**, tetapi **MQ-3 perlu perbaikan** (0,0244 V, di bawah ambang 0,05 V) dan **pH perlu kalibrasi 2 titik**. Detail di [`docs/HARDWARE-CHECK.md`](docs/HARDWARE-CHECK.md). Berikutnya: M1 firmware.
 
 ## Fitur MVP
 
@@ -54,12 +54,13 @@ flowchart LR
 │   ├── api/                    # NestJS + Prisma (M2)
 │   └── web/                    # dashboard (M3–M4)
 ├── firmware/
-│   └── monitoring-kopi/        # sketch Arduino + sketch.yaml
+│   ├── monitoring-kopi/        # sketch Arduino + sketch.yaml (M1)
+│   └── diagnostik/             # alat uji hardware M0.4 (bukan produksi)
 ├── docs/
 │   ├── PRD.md
 │   ├── SETUP.md
 │   ├── HARDWARE.md
-│   ├── HARDWARE-CHECK.md        # worksheet verifikasi M0.4
+│   ├── HARDWARE-CHECK.md
 │   ├── CONVENTIONS.md
 │   ├── TASKS.md
 │   └── DEMO.md
@@ -102,6 +103,16 @@ arduino-cli monitor -p /dev/ttyUSB0 -c baudrate=115200
 
 Sketch yang ada sekarang masih **sketch tes ESP32** (info chip + LED). Firmware sensor/MQTT ditulis di M1.
 
+Untuk memverifikasi wiring dan mengisi [`docs/HARDWARE-CHECK.md`](docs/HARDWARE-CHECK.md), pakai sketch diagnostik:
+
+```bash
+arduino-cli compile --profile esp32 firmware/diagnostik
+arduino-cli upload  --profile esp32 -p /dev/ttyUSB0 firmware/diagnostik
+arduino-cli monitor -p /dev/ttyUSB0 -c baudrate=115200
+```
+
+Perintah serial (`HELP`, `CAL1`, `CAL2`, `R0`, `GAIN`) dijelaskan di [`docs/HARDWARE-CHECK.md`](docs/HARDWARE-CHECK.md) §3.
+
 ### 3. Backend & frontend
 
 Belum tersedia. Langkah scaffold ada di [`docs/SETUP.md`](docs/SETUP.md) dan urutan pekerjaan di [`docs/TASKS.md`](docs/TASKS.md).
@@ -113,7 +124,7 @@ Belum tersedia. Langkah scaffold ada di [`docs/SETUP.md`](docs/SETUP.md) dan uru
 | [`docs/PRD.md`](docs/PRD.md) | Kebutuhan produk, arsitektur, kontrak API/MQTT, aturan katup |
 | [`docs/SETUP.md`](docs/SETUP.md) | Prasyarat, instalasi, perintah harian, troubleshooting |
 | [`docs/HARDWARE.md`](docs/HARDWARE.md) | BOM, wiring, ADS1115, kalibrasi pH & MQ-3, keselamatan |
-| [`docs/HARDWARE-CHECK.md`](docs/HARDWARE-CHECK.md) | Worksheet verifikasi hardware M0.4 (tabel ukur siap-isi) |
+| [`docs/HARDWARE-CHECK.md`](docs/HARDWARE-CHECK.md) | Worksheet verifikasi M0.4 + hasil ukur 27 Nov 2026 + panduan firmware diagnostik |
 | [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md) | Struktur, naming, branch, commit, secrets, decision log |
 | [`docs/TASKS.md`](docs/TASKS.md) | Checklist M0–M4 + acceptance criteria + dependency |
 | [`docs/DEMO.md`](docs/DEMO.md) | Checklist pra-demo, skrip 3 menit, fallback |

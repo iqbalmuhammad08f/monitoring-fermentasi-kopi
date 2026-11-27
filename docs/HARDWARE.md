@@ -262,6 +262,8 @@ Contoh (nilai tipikal, **ganti dengan hasil ukur**):
 | Tegangan tidak berubah saat probe dicelup | Probe/BNC/AOUT bermasalah |
 | Tegangan > 3,5 V atau < 0,1 V | Di luar rentang valid → firmware kirim `null` |
 
+**Hasil pengukuran 27 Nov 2026 (unit ini):** A2 = **2,6634 V** (mean 34 sampel, stdev 0,0039 V) saat probe di cell diam, **bukan** buffer. Stabilitas sangat baik. Dengan konstanta lama `3,00 V` @ pH 7, nilai ini terbaca **pH 8,87** — membuktikan bias +2,78 yang disebut PRD §13.8#7. Kalibrasi 2 titik dengan buffer 4,01 dan 6,86 **wajib** sebelum nilai pH dipakai. Selisih 0,16 V dari target 2,50 V juga perlu diperiksa (offset modul atau wiring).
+
 ---
 
 ## 7. Kalibrasi MQ-3 (R0)
@@ -299,6 +301,8 @@ ethanol_mg_l = a * pow(ratio, b)
 | `Vout` ≈ 0,016 V | Belum burn-in, heater mati, atau AOUT tidak terhubung |
 | `Vout` selalu ≈ Vcc | Sensor jenuh / short |
 | Nilai alkohol liar | `R0`/`RL` salah atau sensor tidak selektif |
+
+**Hasil pengukuran 27 Nov 2026 (unit ini):** `Vout` = **0,0244 V** (mean 34 sampel, stdev 0,0012 V) di udara bersih. Ini **di bawah ambang valid 0,05 V** → masuk kategori gejala pertama. Periksa heater (5 V di pin H, ±150 mA), lama burn-in, dan sambungan AOUT ke ADS A3 sebelum mengisi `r0_kohm`. Selama nilai ini belum naik, otomasi katup berbasis alkohol **tidak boleh** diaktifkan.
 
 MQ-3 **tidak selektif**: alkohol, aseton, LPG, asap, dan kelembaban ikut memengaruhi. Dashboard wajib memberi label **estimasi**.
 

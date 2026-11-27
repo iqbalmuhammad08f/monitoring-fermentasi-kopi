@@ -51,18 +51,28 @@ Aturan:
 > Selesai 27 Nov 2026. Hasil: ESP32-D0WD-V3 rev 3.1, 240 MHz, 4 MB flash, MAC `38:3E:51:D3:78:F8`; build 353.448 byte (26%). Rincian di `docs/SETUP.md` §0.1. Catatan: client MQTT & `psql` tidak ada di host → dipakai `podman exec`.
 
 ### M0.4 Hardware check (sebelum coding firmware)
-- [ ] Konfirmasi merk/tipe modul ADS1115 (ada level shifter/regulator onboard?)
-- [ ] Konfirmasi merk/tipe modul pH (rentang output, offset)
-- [ ] Konfirmasi nilai `RL` modul MQ-3 (10 kΩ atau 1 kΩ)
-- [ ] MQ-3 sudah burn-in ≥ 24 jam
-- [ ] Ukur tegangan A2 saat probe di buffer pH 7 → catat (target 2,50 V)
-- [ ] Ukur A3 di udara bersih → pastikan bukan 0,016 V
-- [ ] Level shifter I2C terpasang & SDA/SCL idle ≤ 3,3 V di sisi ESP32
-- [ ] Relay default HIGH saat boot (katup tertutup)
+- [x] Rangkaian terpasang & terbaca firmware diagnostik (`firmware/diagnostik`)
+- [x] ADS1115 terdeteksi @0x48, DS18B20 (1 device) & DHT22 terbaca stabil
+- [x] Relay default HIGH saat boot (fail-closed) — terkonfirmasi
+- [ ] Konfirmasi merk/tipe modul ADS1115 (belum dicatat fisik)
+- [ ] Konfirmasi merk/tipe modul pH (belum dicatat fisik)
+- [ ] Konfirmasi nilai `RL` modul MQ-3 (belum diukur resistor)
+- [ ] MQ-3 sudah burn-in ≥ 24 jam — **belum terverifikasi**
+- [ ] Ukur tegangan A2 saat probe di buffer pH 7 → **hasil 2,6634 V** (target 2,50 V; perlu kalibrasi 2 titik)
+- [ ] Ukur A3 di udara bersih → **hasil 0,0244 V = GAGAL** (< 0,05 V)
+- [ ] Level shifter I2C terpasang & SDA/SCL idle ≤ 3,3 V (belum diukur multimeter)
 
 **AC:** semua nilai tercatat di `docs/HARDWARE.md` atau catatan terpisah; tidak ada pin 5 V ke GPIO.
 
-> **Worksheet:** isi [`docs/HARDWARE-CHECK.md`](HARDWARE-CHECK.md). Task ini tetap terbuka sampai angka ukur riil terisi.
+> **Worksheet:** [`docs/HARDWARE-CHECK.md`](HARDWARE-CHECK.md) — sudah berisi hasil pengukuran 27 Nov 2026.
+>
+> **Blocker firmware (M1.2/M1.5):**
+> 1. **MQ-3 0,0244 V** → `Rs` tidak valid, `ethanol_mg_l` tidak bisa dihitung. Penyebab: belum burn-in / heater mati / AOUT lepas. **Otomasi katup alkohol tidak boleh diaktifkan** sampai ini beres.
+> 2. **pH belum dikalibrasi** → bias +2,78 terkonfirmasi empiris. Wajib 2 titik buffer.
+> 3. **`RL` belum dipastikan** → menentukan rumus `Rs`. Salah 10 kΩ vs 1 kΩ = error 10×.
+> 4. **Level shifter belum diukur fisik** → ADS merespons, tapi bila VDD 5 V tanpa shifter, pin ESP32 berisiko rusak.
+>
+> Item 1–4 di atas **tidak** memblokir struktur firmware M1.1/M1.3/M1.4/M1.6/M1.7 (scheduler, WiFi/MQTT, buffer, config, command). Yang terblokir hanya **kalibrasi & logika katup berbasis alkohol**.
 
 ### M0.5 Blocker yang harus diselesaikan
 - [ ] Akses VPS & domain (atau putuskan: demo di LAN)
