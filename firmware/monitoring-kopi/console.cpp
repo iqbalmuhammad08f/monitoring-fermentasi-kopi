@@ -39,10 +39,14 @@ void printStatus() {
                 isnan(s.mustC) ? "null" : String(s.mustC, 2).c_str(),
                 isnan(s.airC) ? "null" : String(s.airC, 2).c_str(),
                 isnan(s.humidityPct) ? "null" : String(s.humidityPct, 1).c_str());
-  Serial.printf("ph_v %.4f V | pH %s | mq3_v %.4f V | etOH %s mg/L\n",
-                isnan(s.phV) ? 0.0f : s.phV,
+  char phVText[12], mq3VText[12];
+  if (isnan(s.phV)) snprintf(phVText, sizeof(phVText), "null");
+  else snprintf(phVText, sizeof(phVText), "%.4f", s.phV);
+  if (isnan(s.mq3V)) snprintf(mq3VText, sizeof(mq3VText), "null");
+  else snprintf(mq3VText, sizeof(mq3VText), "%.4f", s.mq3V);
+  Serial.printf("ph_v %s V | pH %s | mq3_v %s V | etOH %s mg/L\n", phVText,
                 isnan(s.ph) ? "null (belum terkalibrasi)" : String(s.ph, 2).c_str(),
-                isnan(s.mq3V) ? 0.0f : s.mq3V,
+                mq3VText,
                 isnan(s.ethanolMgL) ? "null (r0 null)" : String(s.ethanolMgL, 2).c_str());
   Serial.printf("katup %s | mode %s | buffer %u | dropped %lu | cfg v%lu\n",
                 valveStateText(v.state), valveModeName(v.mode),
@@ -153,6 +157,10 @@ void handleCommand(char* line) {
       Serial.printf("SIM ON: ethanol virtual %.2f mg/L (aktif s/d SIM OFF)\n",
                     mgL);
     }
+  } else if (!strcmp(cmd, "ADSTEST")) {
+    // Timeout konversi 40 ms, butuh 3 error berturut => jendela 1 s cukup.
+    sensorsForceAdsFailures(1000);
+    Serial.println(F("ADSTEST: paksa gagal konversi 1 s -> re-init I2C"));
   } else if (!strcmp(cmd, "CAL1") || !strcmp(cmd, "CAL2")) {
     handleCal(rest, cmd[3] == '1' ? 1 : 2);
 #endif
@@ -206,6 +214,7 @@ void consolePrintHelp() {
   Serial.println(F("  SIM <mgL>|OFF     injeksi alkohol virtual (build DEV)"));
   Serial.println(F("  CAL1 <pH>         tangkap A2 sebagai titik 1 (mis. CAL1 4.01)"));
   Serial.println(F("  CAL2 <pH>         tangkap A2 sebagai titik 2 (mis. CAL2 6.86)"));
+  Serial.println(F("  ADSTEST           paksa bus error ADS (uji re-init I2C)"));
   Serial.println(F("  (SIM/CAL hanya ada di build dev, lihat KOPI_DEV_FEATURES)"));
 #endif
   Serial.println(F("  HELP              daftar ini"));

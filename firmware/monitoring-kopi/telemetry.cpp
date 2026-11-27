@@ -27,8 +27,13 @@ uint32_t g_seqReservedUpTo = 0;
 char g_bootId[8] = "000000";
 volatile bool g_timeSynced = false;
 
-void flushSeq() {
-  if (!g_nvsReady) return;
+// Flush dilakukan di task jaringan, bukan loop: tulis flash bisa memblokir
+// ~20 ms dan akan melanggar AC loop < 20 ms.
+volatile bool g_seqFlushPending = false;
+
+void flushSeqNowUnsafe() {
+  if (!g_nvsReady || !g_seqFlushPending) return;
+  g_seqFlushPending = false;
   g_prefs.putUInt(NVS_KEY_SEQ, g_seqReservedUpTo);
 }
 
@@ -117,7 +122,8 @@ void telemetryBegin() {
     g_seq = g_prefs.getUInt(NVS_KEY_SEQ, 0);
   }
   g_seqReservedUpTo = g_seq + SEQ_RESERVE_BLOCK;
-  flushSeq();
+  g_seqFlushPending = true;
+  flushSeqNowUnsafe();  // aman: masih di setup(), sebelum loop berjalan
 
   Serial.printf("[SEQ] boot_id=%s seq mulai %lu (blok sampai %lu)\n", g_bootId,
                 (unsigned long)g_seq, (unsigned long)g_seqReservedUpTo);
@@ -126,9 +132,14 @@ void telemetryBegin() {
 uint32_t telemetryNextSeq() {
   if (g_seq >= g_seqReservedUpTo) {
     g_seqReservedUpTo = g_seq + SEQ_RESERVE_BLOCK;
-    flushSeq();
+    g_seqFlushPending = true;  // ditulis oleh task jaringan
   }
   return ++g_seq;
+}
+
+void telemetryFlushPending() {
+  if (!g_seqFlushPending) return;
+  flushSeqNowUnsafe();
 }
 
 void telemetryBootId(char* out, size_t len) {

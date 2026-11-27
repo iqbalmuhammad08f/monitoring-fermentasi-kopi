@@ -42,9 +42,9 @@ bool sensorsAdsPresent();
 // ~77 ms. Itu melanggar AC M1.1 (loop < 20 ms), jadi tidak boleh di loop.
 void sensorsStartTask();
 
-// Dipanggil dari loop: hanya menggerakkan ADS1115 satu konversi per panggilan
-// (≈0.6 ms transaksi I2C), tidak pernah menunggu konversi selesai.
-bool sensorsStep(uint32_t nowMs);
+// Catatan: tidak ada API sensor yang boleh dipanggil dari loop. Semua akuisisi
+// (ADS1115, DHT22, DS18B20) berjalan di task sensor core 0; loop hanya membaca
+// sensorsSnapshot() yang dilindungi portMUX.
 
 // Snapshot terakhir (aman dibaca dari task lain).
 SensorSnapshot sensorsSnapshot();
@@ -55,5 +55,9 @@ float sensorsReadPhVoltsBlocking();
 
 // Override nilai alkohol untuk build dev (opsional, lihat docs/CONVENTIONS §10).
 void sensorsSetSimulatedEthanol(float mgL, bool enabled);
+
+// Uji dev: paksa kegagalan konversi ADS selama durationMs untuk memicu
+// re-init I2C (M1.8).
+void sensorsForceAdsFailures(uint32_t durationMs);
 bool sensorsSimulatedEthanolEnabled();
 float sensorsSimulatedEthanol();

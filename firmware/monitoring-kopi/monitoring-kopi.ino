@@ -343,14 +343,11 @@ void loop() {
   consolePoll();
 
   // -------------------------------------------------------------- sampling 2 s
+  // Akuisisi berjalan di task sensor (core 0). Loop hanya mengambil snapshot,
+  // sehingga tidak ada akses I2C/OneWire/DHT di jalur ini.
   if ((uint32_t)(g_nowMs - g_lastSampleMs) >= SAMPLE_INTERVAL_MS) {
     g_lastSampleMs = g_nowMs;
-    sensorsStep(g_nowMs);
     g_acc.add(sensorsSnapshot());
-  } else {
-    // Tetap majukan FSM ADS di antara jadwal sampling: satu konversi ~7.8 ms,
-    // sehingga 20 konversi selesai jauh sebelum siklus 2 s berikutnya.
-    sensorsStep(g_nowMs);
   }
 
   // -------------------------------------------------------------- publish 10 s
@@ -391,4 +388,9 @@ void loop() {
                     (unsigned long)g_gapOver20ms);
     }
   }
+
+  // Loop tanpa yield akan berputar puluhan ribu kali/detik. yield() memberi
+  // kesempatan task idle/ jaringan tanpa menambah latensi ke tick scheduler,
+  // sehingga gap tetap < 1 ms (vTaskDelay(1) justru menambah ~1-2 ms).
+  yield();
 }

@@ -70,6 +70,10 @@ bool g_dhtLastOk = false;
 bool g_simEnabled = false;
 float g_simEthanol = NAN;
 
+// Uji dev: paksa kegagalan konversi selama jendela waktu tertentu agar cukup
+// untuk melewati batas 3 bus error (AC M1.8). Tidak aktif di production.
+uint32_t g_forceAdsFailUntilMs = 0;
+
 float medianOf(float* values, uint8_t n) {
   for (uint8_t i = 1; i < n; i++) {  // insertion sort, n = 5
     const float key = values[i];
@@ -159,7 +163,13 @@ bool adsStep(uint32_t nowMs) {
   if (g_adsPhase == ADS_CONVERTING) {
     if ((uint32_t)(nowMs - g_adsStartMs) < ADS_MIN_POLL_MS) return false;
 
-    const bool complete = g_ads.conversionComplete();
+    bool complete = g_ads.conversionComplete();
+#if KOPI_DEV_FEATURES
+    if (g_forceAdsFailUntilMs != 0 &&
+        (int32_t)(g_forceAdsFailUntilMs - nowMs) > 0) {
+      complete = false;  // perlakukan seperti bus error
+    }
+#endif
     const bool timeout = (uint32_t)(nowMs - g_adsStartMs) > ADS_CONV_TIMEOUT_MS;
     if (!complete && !timeout) return false;
 
@@ -215,20 +225,11 @@ bool adsStep(uint32_t nowMs) {
 // ============================================================================
 
 void sensorsBegin() {
-  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, I2C_CLOCK_HZ);
-  Wire.setTimeOut(I2C_TIMEOUT_MS);
-
+  // Hanya siapkan state; semua akses I2C dilakukan di task sensor (core 0).
   for (uint8_t c = 0; c < ADS_CHANNELS; c++) {
     for (uint8_t i = 0; i < MEDIAN_N; i++) g_adsSamples[c][i] = NAN;
   }
-  g_snapshot.adsPresent = initAds();
-  if (!g_snapshot.adsPresent) {
-    Serial.println(F("[ADS] tidak terdeteksi @0x48 (cek SDA=21/SCL=22/ADDR=GND)"));
-  }
-
-  // DHT22 & DS18B20 diinisialisasi di slowSensorTask (core 0).
-  Serial.printf("[SENSOR] ADS1115 %s | DHT22/DS18B20 di task sensor core 0\n",
-                g_snapshot.adsPresent ? "OK" : "GAGAL");
+  Serial.println(F("[SENSOR] ADS1115 + DHT22 + DS18B20 di task sensor core 0"));
 }
 
 bool sensorsAdsPresent() {
@@ -236,10 +237,10 @@ bool sensorsAdsPresent() {
   return s.adsPresent;
 }
 
-bool sensorsStep(uint32_t nowMs) {
+// Satu langkah ADS1115. Dipanggil HANYA dari task sensor (core 0): re-init
+// I2C dapat memblokir hingga ~10 ms per transaksi, jadi tidak boleh di loop.
+bool adsServiceStep(uint32_t nowMs) {
   bool changed = false;
-  // Hanya ADS1115 di sini: aman dijalankan dari loop karena setiap panggilan
-  // maksimal satu transaksi I2C pendek dan tidak menunggu konversi selesai.
   // -------------------------------------------------------------- ADS1115
   if (!g_snapshot.adsPresent) {
     if (nowMs - g_adsLastInitMs >= ADS_REINIT_BACKOFF_MS) {
@@ -278,13 +279,16 @@ SensorSnapshot sensorsSnapshot() {
 }
 
 float sensorsReadPhVoltsBlocking() {
-  if (!sensorsAdsPresent()) return NAN;
-  float s[MEDIAN_N];
-  for (uint8_t i = 0; i < MEDIAN_N; i++) {
-    const int16_t raw = g_ads.readADC_SingleEnded(2);
-    s[i] = g_ads.computeVolts(raw);
-  }
-  return medianOf(s, MEDIAN_N);
+  // Nama dipertahankan agar pemanggil tidak berubah, tetapi implementasinya
+  // tidak lagi memblokir: memakai median 5 sampel terakhir. Saat kalibrasi
+  // probe dicelup 30-60 s, sehingga nilai ini sudah stabil dan representatif.
+  // Ini menghindari akses ADS1115 dari core 1 yang bisa menahan bus.
+  const SensorSnapshot snap = sensorsSnapshot();
+  return snap.phVoltageOk || !isnan(snap.phV) ? snap.phV : NAN;
+}
+
+void sensorsForceAdsFailures(uint32_t durationMs) {
+  g_forceAdsFailUntilMs = millis() + durationMs;
 }
 
 void sensorsSetSimulatedEthanol(float mgL, bool enabled) {
@@ -296,12 +300,28 @@ bool sensorsSimulatedEthanolEnabled() { return g_simEnabled; }
 float sensorsSimulatedEthanol() { return g_simEthanol; }
 
 // ============================================================================
-//  Task sensor lambat (core 0): DS18B20 + DHT22
+//  Task sensor (core 0): ADS1115 + DS18B20 + DHT22
 // ============================================================================
+void sensorsBeginAds() {
+  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, I2C_CLOCK_HZ);
+  Wire.setTimeOut(I2C_TIMEOUT_MS);
+  {
+    SensorSnapshot snap = sensorsSnapshot();
+    snap.adsPresent = initAds();
+    snap.adsReinitCount = g_adsReinitCount;
+    publishSnapshot(snap);
+  }
+  if (!sensorsAdsPresent()) {
+    Serial.println(F("[ADS] tidak terdeteksi @0x48 (cek SDA=21/SCL=22/ADDR=GND)"));
+  }
+}
+
 namespace {
 
 void slowSensorTask(void* arg) {
   (void)arg;
+  // ADS1115 juga di sini: konversi + re-init I2C tidak boleh di jalur loop.
+  sensorsBeginAds();
   g_dht.begin();
   g_ds.begin();
   g_ds.setWaitForConversion(false);
@@ -318,6 +338,7 @@ void slowSensorTask(void* arg) {
 
   for (;;) {
     const uint32_t nowMs = millis();
+    adsServiceStep(nowMs);  // ~1 konversi per tick 5 ms
     bool changed = false;
   // -------------------------------------------------------------- DS18B20
   if (g_dsPending && (nowMs - g_dsRequestedMs) >= DS_CONVERSION_MS) {
@@ -390,7 +411,7 @@ void slowSensorTask(void* arg) {
   }
 
     (void)changed;  // snapshot sudah dipublikasikan di dalam blok
-    vTaskDelay(pdMS_TO_TICKS(50));
+    vTaskDelay(pdMS_TO_TICKS(4));
   }
 }
 

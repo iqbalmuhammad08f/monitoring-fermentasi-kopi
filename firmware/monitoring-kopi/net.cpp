@@ -416,6 +416,7 @@ void networkTask(void* arg) {
       }
     }
 
+    telemetryFlushPending();
     vTaskDelay(pdMS_TO_TICKS(NET_TASK_INTERVAL_MS));
   }
 }

@@ -73,6 +73,8 @@ struct HealthInfo {
 void telemetryBegin();  // siapkan NVS seq + boot id
 
 uint32_t telemetryNextSeq();
+// Dipanggil dari task jaringan: menulis reservasi seq ke NVS bila perlu.
+void telemetryFlushPending();
 void telemetryBootId(char* out, size_t len);
 void telemetryBuildMsgId(uint32_t seq, char* out, size_t len);
 
