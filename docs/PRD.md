@@ -2,27 +2,28 @@
 
 | Field | Nilai |
 |---|---|
-| Versi | 0.2 (Draft) |
+| Versi | 1.0 (Simplified MVP) |
 | Tanggal | 27 November 2026 |
 | Pemilik | Tim Backend & IoT |
-| Status | Draft untuk direview bersama tim frontend; temuan hardware & deployment sudah dimasukkan |
-| Cakupan dokumen | Firmware ESP32, broker MQTT, backend API, database, kontrak integrasi frontend |
-| Di luar dokumen | Desain UI/UX detail, kode frontend, desain PCB final |
+| Status | Final draft untuk implementasi |
+| Cakupan dokumen | Firmware ESP32, Mosquitto, backend NestJS, PostgreSQL, kontrak dashboard |
+| Di luar dokumen | Desain UI/UX detail, kode frontend, desain PCB |
 
 **Riwayat revisi**
 
 | Versi | Tanggal | Perubahan |
 |---|---|---|
 | 0.1 | 27 Nov 2026 | Draft awal |
-| 0.2 | 27 Nov 2026 | Tambah §7.5 (container & deployment); koreksi kalibrasi pH (2,50 V @ pH 7); level shifter I2C; gain `GAIN_TWOTHIRDS`; status pertanyaan §17 |
+| 0.2 | 27 Nov 2026 | Temuan hardware (ADS1115 5 V, pH 2,50 V @ pH 7, MQ-3) dan deployment |
+| 1.0 | 27 Nov 2026 | Penyederhanaan: hapus login, batch, alarm, ekspor, audit; tambah panel pengaturan; buffer RAM 1 jam; satu halaman dashboard |
 
 ---
 
 ## 1. Ringkasan
 
-Sistem ini memantau proses fermentasi kopi secara terus-menerus menggunakan ESP32 yang membaca lima besaran: suhu must (DS18B20), suhu & kelembaban udara (DHT22), pH (probe pH via ADS1115), dan estimasi kadar alkohol/gas (MQ-3 via ADS1115). Data dikirim lewat MQTT ke backend di VPS, disimpan di PostgreSQL, dan disajikan ke dashboard frontend secara near real-time. Sistem juga mengendalikan satu katup gas buang (solenoid, GPIO 17) secara otomatis berdasarkan bacaan sensor, dengan tombol override manual dari dashboard.
+Sistem ini memantau fermentasi kopi dengan satu alat ESP32 yang membaca lima besaran: suhu must (DS18B20), suhu & kelembaban udara (DHT22), pH (probe pH via ADS1115), dan estimasi alkohol/gas (MQ-3 via ADS1115). Data dikirim lewat MQTT ke backend di VPS, disimpan di PostgreSQL, dan ditampilkan di satu halaman dashboard secara near real-time.
 
-Kode firmware yang sudah diuji di lapangan menjadi basis. PRD ini mendefinisikan penyempurnaan firmware (konektivitas, buffer offline, kalibrasi terpusat, keamanan, keandalan) serta backend yang harus dibangun.
+Sistem juga mengendalikan satu katup gas buang (solenoid, GPIO 17) secara otomatis berdasarkan bacaan MQ-3, dengan tombol override manual dari dashboard. Tidak ada login, batch, alarm, atau ekspor — fokus hanya pada monitoring dan kontrol katup.
 
 ### 1.1 Keputusan yang sudah disepakati
 
@@ -30,31 +31,32 @@ Kode firmware yang sudah diuji di lapangan menjadi basis. PRD ini mendefinisikan
 |---|---|
 | Stack backend | Node.js + TypeScript (NestJS + Prisma) |
 | Database | PostgreSQL 16 |
-| Containerization | Backend, Mosquitto, PostgreSQL, dan reverse proxy via Docker Compose. Firmware **tidak** di-container (PlatformIO/Arduino di host). Frontend opsional. |
-| Deployment | VPS cloud (Docker Compose). Sementara development lokal karena akses VPS & domain belum tersedia. |
-| Protokol perangkat | MQTT (Mosquitto, TLS) |
-| Skala MVP | 1 alat, 1 batch aktif |
-| Relay | Katup gas buang, mode otomatis berbasis sensor + override manual |
-| Alarm | Hanya di dashboard (tanpa Telegram/WA/email) |
-| Peran pengguna | Satu role (semua user yang login punya akses penuh) |
-| Batch | Sederhana: nama/jenis kopi + tanggal mulai/selesai + catatan |
-| Kalibrasi | pH 2 titik + R0 MQ-3, diatur dari dashboard, dikirim ke alat via MQTT |
-| Hardware ADC | ADS1115 VDD 5 V; pH & MQ-3 masuk langsung ke A2/A3; perlu level shifter I2C + `GAIN_TWOTHIRDS` (lihat §12.7) |
-| Internet lokasi | Kadang putus → wajib buffer offline di ESP32 |
-| Konteks | Tugas kuliah; prioritas demo yang meyakinkan, dokumentasi, dan biaya rendah |
+| Containerization | Backend, Mosquitto, PostgreSQL, reverse proxy via Docker Compose. Firmware **tidak** di-container. |
+| Deployment | VPS cloud; sementara development lokal karena akses VPS & domain belum tersedia |
+| Protokol perangkat | MQTT (Mosquitto, TLS di produksi) |
+| Skala | 1 alat (`fermenter-01`) |
+| Monitoring | Nilai real-time + grafik 1 jam / 6 jam / 24 jam |
+| Katup | Otomatis berbasis MQ-3 + manual (Buka / Tutup / AUTO) |
+| Alarm | Hanya badge status, tanpa tabel alarm |
+| Autentikasi | **Tanpa login** (dashboard terbuka) |
+| Batch | **Tidak ada**; reading kontinu |
+| Kalibrasi & ambang | Panel pengaturan di dashboard |
+| Buffer offline | RAM 1 jam (hilang saat reboot) |
+| Ekspor | Tidak ada |
+| Konteks | Tugas kuliah; prioritas simpel, bisa didemokan, dan terdokumentasi |
 
 ---
 
 ## 2. Latar Belakang & Masalah
 
-Fermentasi kopi (terutama proses anaerob/washed) dipengaruhi oleh suhu, pH, dan akumulasi gas. Pemantauan manual memakai termometer dan kertas pH dilakukan sesekali, sehingga:
+Fermentasi kopi dipengaruhi suhu, pH, dan akumulasi gas. Pemantauan manual dilakukan sesekali sehingga:
 
-1. Perubahan kondisi antar-pengamatan tidak tercatat (tidak ada histori kontinu).
-2. Operator harus berada di lokasi untuk mengecek dan membuka katup gas.
-3. Hasil antar-batch sulit dibandingkan karena catatan tidak terstruktur.
-4. Tidak ada peringatan ketika kondisi keluar dari rentang aman.
+1. Perubahan kondisi antar-pengamatan tidak tercatat.
+2. Operator harus berada di lokasi untuk membuka katup gas.
+3. Tidak ada grafik historis untuk melihat tren.
+4. Tidak ada cara cepat memantau alat dari jauh.
 
-Sistem ini menjawab keempat masalah tersebut dengan pencatatan otomatis, kontrol katup, histori per batch, dan alarm di dashboard.
+Sistem ini menjawabnya dengan pencatatan otomatis tiap 10 detik, grafik histori, dan kontrol katup otomatis/manual dari dashboard.
 
 ---
 
@@ -62,23 +64,24 @@ Sistem ini menjawab keempat masalah tersebut dengan pencatatan otomatis, kontrol
 
 ### 3.1 Tujuan (MVP)
 
-1. Mencatat data sensor tiap 10 detik dan menyimpannya secara kontinu.
-2. Menampilkan data terbaru dan grafik histori di dashboard.
-3. Mengendalikan katup gas buang otomatis berdasarkan ambang alkohol/gas yang dapat diatur, dengan pengaman dan override manual.
-4. Mengelola satu batch fermentasi sederhana dan mengaitkan setiap pembacaan ke batch aktif.
-5. Memberi alarm di dashboard saat nilai keluar ambang, sensor rusak, atau alat offline.
-6. Tetap mengumpulkan data saat internet putus (buffer lokal) dan mengirim ulang saat online.
-7. Menyediakan kontrak API + data seed agar tim frontend bisa bekerja paralel.
+1. Mencatat lima sensor tiap 10 detik dan menyimpannya secara kontinu.
+2. Menampilkan nilai terbaru dan grafik histori 1 jam / 6 jam / 24 jam.
+3. Membuka/menutup katup gas otomatis berdasarkan ambang alkohol dengan hysteresis.
+4. Menyediakan kontrol manual Buka / Tutup / Kembali ke AUTO.
+5. Menyediakan panel pengaturan untuk kalibrasi pH, R0 MQ-3, ambang, dan parameter katup.
+6. Menampilkan badge status: online/offline, sensor error, buffer pending, status config, mode katup.
+7. Tetap mengumpulkan data saat internet putus hingga 1 jam (buffer RAM) dan mengirim ulang saat online.
 
 ### 3.2 Non-Tujuan (MVP)
 
-- Multi-alat, multi-lokasi, multi-tenant.
+- Login, user, role, dan audit log.
+- Batch fermentasi dan perbandingan antar-batch.
+- Alarm, acknowledge, dan notifikasi eksternal (Telegram/WA/email).
+- Ekspor CSV/PDF dan laporan.
+- Multi-device, multi-lokasi, multi-tenant.
+- OTA firmware.
+- Prediksi/ML.
 - Aplikasi mobile native.
-- Notifikasi eksternal (Telegram/WhatsApp/email).
-- OTA firmware dari dashboard.
-- Prediksi/ML (mis. prediksi akhir fermentasi).
-- Sensor tambahan (CO₂, tekanan, Brix, ORP).
-- Integrasi pembayaran/inventori.
 - Kontrol lebih dari satu aktuator.
 
 ---
@@ -89,23 +92,23 @@ Sistem ini menjawab keempat masalah tersebut dengan pencatatan otomatis, kontrol
 |---|---|
 | Kelengkapan data | ≥ 99% interval 10 detik tersimpan selama 24 jam uji |
 | Latensi data → dashboard | ≤ 2 detik (p95) |
-| Kehilangan data saat offline | 0 untuk outage ≤ 12 jam (buffer lokal) |
+| Kehilangan data saat offline | 0 untuk outage ≤ 1 jam |
 | Akurasi waktu | Selisih timestamp alat vs server ≤ 2 detik setelah NTP sync |
-| Kontrol katup | Tidak ada osilasi buka-tutup > 2 kali/menit; setiap perubahan tercatat |
-| Kemudahan demo | Seluruh alur (login → monitoring → kontrol → alarm → batch) selesai < 5 menit |
+| Kontrol katup | Tidak ada osilasi buka-tutup > 2 kali/menit; setiap transisi tercatat di log |
+| Kemudahan demo | Alur monitoring → kontrol → pengaturan selesai < 3 menit |
 | Biaya operasional | ≤ Rp 150.000/bulan (VPS kecil) |
 
 ---
 
-## 5. Pengguna & Peran
+## 5. Pengguna & Akses
 
-| Peran | Deskripsi | Hak Akses |
+| Peran | Deskripsi | Hak akses |
 |---|---|---|
-| Pengguna (satu role) | Operator, pemilik, dosen/penguji, atau anggota tim | Login, lihat dashboard & histori, buat/akhiri batch, kontrol katup, ubah konfigurasi & ambang, acknowledge alarm, ekspor data |
+| Pengguna | Operator/pemilik/dosen/penguji | Buka dashboard, lihat data & grafik, kontrol katup, ubah pengaturan |
 
-Catatan:
-- Tetap ada autentikasi (username + password) walaupun hanya satu role. User pertama di-seed lewat migration/seed.
-- Aksi sensitif (ubah konfigurasi, kontrol manual katup, hapus batch) dicatat di audit log.
+- **Tidak ada login.** Siapa pun yang bisa membuka URL dashboard dapat melihat data, mengontrol katup, dan mengubah pengaturan.
+- Tidak ada tabel user, JWT, atau role.
+- **Keamanan:** dashboard tidak boleh diekspos langsung ke internet tanpa perlindungan. Untuk demo, jalankan di LAN atau pasang **Basic Auth di reverse proxy** (Caddy/Nginx). Ini bukan fitur aplikasi, hanya lapisan tambahan.
 
 ---
 
@@ -113,28 +116,135 @@ Catatan:
 
 ### 6.1 Termasuk MVP
 
-- Firmware ESP32: WiFi, MQTT TLS, NTP, buffer offline, konfigurasi dari server, kontrol katup, watchdog.
-- Broker MQTT dengan autentikasi per device dan ACL.
-- Backend REST + WebSocket, auth JWT, validasi input.
-- Database PostgreSQL + migrasi + seed.
-- Halaman/endpoint pendukung dashboard: ringkasan, grafik, histori, alarm, batch, konfigurasi.
-- Dokumentasi: OpenAPI, koleksi request (Bruno/Postman), README, wiring diagram, SOP kalibrasi.
-- Docker Compose untuk broker + database + backend.
+- Firmware ESP32: WiFi, MQTT, NTP, buffer RAM 1 jam, logika katup, config dari server.
+- Broker MQTT dengan autentikasi device (username/password) dan ACL per device.
+- Backend REST + WebSocket tanpa login.
+- PostgreSQL + migrasi + seed.
+- Dashboard satu halaman: kartu sensor, grafik, panel katup, badge status, drawer pengaturan.
+- Docker Compose untuk broker + database + backend + reverse proxy.
+- Dokumentasi: OpenAPI, wiring diagram, SOP kalibrasi, skrip demo.
 
 ### 6.2 Tidak Termasuk MVP (Backlog)
 
-- Dukungan > 1 alat (skema data sudah disiapkan).
-- Notifikasi eksternal.
+- Login dan manajemen user.
+- Batch fermentasi.
+- Alarm dan notifikasi eksternal.
+- Ekspor data.
+- Multi-device.
 - OTA.
 - Deteksi otomatis awal/akhir fermentasi.
-- Perbandingan multi-batch side-by-side.
-- Mobile app / PWA offline.
 
 ---
 
-## 7. Arsitektur Sistem
+## 7. Alur Pengguna
 
-### 7.1 Diagram
+### 7.1 Alur utama
+
+```mermaid
+flowchart LR
+    A[Buka dashboard] --> B[Lihat 5 kartu + grafik]
+    B --> C{Katup perlu diubah?}
+    C -- Tidak --> D[Biarkan AUTO]
+    C -- Ya --> E[Buka / Tutup manual]
+    E --> F[Kembali ke AUTO]
+    D --> G[Pantau terus]
+    F --> G
+    B --> H[Buka panel pengaturan]
+    H --> I[Ubah kalibrasi / ambang]
+    I --> J[Simpan → kirim ke alat]
+    J --> B
+```
+
+### 7.2 Dashboard (satu halaman)
+
+| Bagian | Isi |
+|---|---|
+| Header | Nama alat, badge online/offline, "data terakhir X detik lalu" |
+| Kartu sensor | Suhu must, suhu udara, kelembaban, pH, alkohol (label **estimasi**) |
+| Grafik | Tombol rentang 1 jam / 6 jam / 24 jam; garis per sensor; gap untuk nilai `null` |
+| Panel katup | Mode `AUTO`/`MANUAL`, status `OPEN`/`CLOSED`, tombol **Buka**, **Tutup**, **AUTO** |
+| Strip status | Sensor error, buffer pending, status config, RSSI |
+| Tombol Pengaturan | Membuka drawer/modal pengaturan |
+
+Tidak ada halaman login, batch, alarm, histori terpisah, atau laporan.
+
+### 7.3 Panel pengaturan (drawer)
+
+- **Kalibrasi pH:** V1/pH1, V2/pH2, tegangan live A2.
+- **MQ-3:** R0, RL, Vcc, koefisien `a`/`b`, tegangan live A3.
+- **Ambang:** suhu must, suhu udara, RH, pH, alkohol.
+- **Parameter katup:** `open_threshold`, `close_threshold`, `open_confirm_samples`, `close_confirm_samples`, `max_open_s`, `min_closed_s`, `manual_override_max_min`, fallback purge.
+- Tombol **Simpan** → config version baru → publish MQTT → status `pending` → `applied`/`rejected`.
+
+### 7.4 Alur kontrol katup manual
+
+```mermaid
+sequenceDiagram
+    actor U as Pengguna
+    participant FE as Dashboard
+    participant BE as Backend
+    participant MQ as Mosquitto
+    participant ESP as ESP32
+
+    U->>FE: Klik "Buka katup"
+    FE->>U: Dialog konfirmasi
+    U->>FE: Konfirmasi
+    FE->>BE: POST /api/valve
+    BE->>BE: Simpan command (in-memory, pending)
+    BE->>MQ: publish command
+    MQ->>ESP: command
+    ESP->>ESP: eksekusi + validasi
+    ESP->>MQ: command/ack
+    MQ->>BE: ack
+    BE->>FE: WS command.updated + valve.changed
+    FE->>U: Status "Terbuka (manual)"
+    Note over BE,FE: Tanpa ACK dalam 10 detik → status timeout
+```
+
+Detail UX:
+
+- Default mode **AUTO**.
+- Tombol **Buka** / **Tutup** / **AUTO**.
+- Dialog konfirmasi sebelum eksekusi.
+- Setelah klik: status "Menunggu konfirmasi alat…".
+- ACK sukses → status berubah + countdown kembali ke AUTO (default 60 menit).
+- Timeout → toast "Perintah tidak dikonfirmasi alat"; status tidak berubah.
+- Alat offline → tombol disabled dengan tooltip "Alat offline".
+- Backend membatasi maksimal 1 perintah per 2 detik.
+
+### 7.5 Badge status
+
+| Badge | Kondisi | Tampilan |
+|---|---|---|
+| Online | LWT `online` dan `last_seen_at` ≤ 30 detik | Hijau |
+| Offline | LWT `offline` atau `last_seen_at` > 30 detik | Merah |
+| Sensor error | Ada nilai `null` di reading terbaru | Kuning + ikon warning |
+| Nilai di luar ambang | Suhu/pH/RH/alkohol melewati ambang §10.2 | Kartu berwarna kuning + label "di luar ambang" |
+| Buffer pending | `buffer_pending > 0` | Biru + jumlah record |
+| Config pending | Config belum di-ACK alat | Abu-abu |
+| Config rejected | Alat menolak config | Merah + alasan |
+| Valve AUTO/MANUAL | Mode katup saat ini | Label |
+| Valve OPEN/CLOSED | Posisi katup saat ini | Label |
+
+Tidak ada tabel alarm, acknowledge, atau riwayat alarm.
+
+### 7.6 Edge cases
+
+| Kondisi | Yang dilihat pengguna | Yang terjadi |
+|---|---|---|
+| Internet lokasi putus | Badge offline, data terakhir tetap tampil, kontrol disabled | ESP32 buffer RAM; badge online kembali saat reconnect |
+| Internet kembali | Data lama muncul di grafik | Buffer dikirim ulang, dedupe, badge buffer turun |
+| Sensor pH/MQ-3 rusak | Kartu `--` + badge sensor error | Nilai `null`, katup fail-closed/fallback purge |
+| Perintah kontrol timeout | Toast "tidak dikonfirmasi" | Command `timeout`, status katup tidak berubah |
+| Config ditolak alat | Badge "rejected" + alasan | Config lama tetap aktif |
+| Browser offline | Banner "koneksi terputus" | WS reconnect, fallback polling 10 detik |
+| Power loss | Alat offline sebentar | Katup tertutup, alat reboot, buffer RAM hilang |
+
+---
+
+## 8. Arsitektur Sistem
+
+### 8.1 Diagram
 
 ```mermaid
 flowchart LR
@@ -153,236 +263,192 @@ flowchart LR
     B -->|"LWT + heartbeat"| BE
 ```
 
-### 7.2 Komponen
+### 8.2 Komponen
 
 | Komponen | Tanggung jawab |
 |---|---|
-| ESP32 | Akuisisi sensor, validasi, agregasi 10 detik, buffer offline, publish MQTT, eksekusi logika katup, terima config & command |
+| ESP32 | Akuisisi sensor, validasi, agregasi 10 detik, buffer RAM, publish MQTT, eksekusi logika katup, terima config & command |
 | Mosquitto | Broker MQTT, autentikasi device, ACL per topik, TLS, LWT |
-| Backend | Ingest telemetri, dedupe, attach batch, simpan, evaluasi alarm, API, WebSocket, audit, kirim config/command |
-| PostgreSQL | Sumber kebenaran data: user, device, config, batch, reading, alert, command, audit |
-| Reverse proxy (Caddy/Nginx) | Terminasi TLS, HTTP→HTTPS, upgrade WebSocket |
-| Frontend | Login, dashboard real-time, grafik, kontrol, batch, alarm, pengaturan |
+| Backend | Ingest telemetri, dedupe, simpan, API, WebSocket, kirim config/command, validasi config |
+| PostgreSQL | Sumber kebenaran data: device, config, reading |
+| Frontend | Dashboard satu halaman, grafik, kontrol katup, panel pengaturan |
 
-### 7.3 Alur data utama
+### 8.3 Alur data utama
 
 1. ESP32 membaca sensor tiap 2 detik, menyimpan sampel, dan tiap 10 detik menghitung rata-rata.
 2. ESP32 mem-publish `telemetry` (QoS 1) dengan `msg_id` unik dan `recorded_at`.
-3. Backend memvalidasi skema, dedupe berdasarkan `(device_id, msg_id)`, mengaitkan `batch_id` aktif, menyimpan ke `readings`.
-4. Backend mengevaluasi aturan alarm, menyimpan/menutup alarm, dan mem-broadcast event WebSocket.
-5. Perubahan konfigurasi dari dashboard disimpan, lalu dipublish ke topik `config` (retained) dan di-ACK alat.
+3. Backend memvalidasi skema, dedupe berdasarkan `(device_id, msg_id)`, menyimpan ke `readings`.
+4. Backend mem-broadcast `reading.created` via WebSocket.
+5. Perubahan config dari panel pengaturan disimpan, dipublish ke topik `config` (retained), dan di-ACK alat.
 6. Perintah manual katup dikirim ke `command`, dieksekusi alat, lalu di-ACK; backend mencatat hasil dan timeout.
 
-### 7.4 Kepemilikan logika
+### 8.4 Kepemilikan logika
 
 | Logika | Dijalankan di | Alasan |
 |---|---|---|
-| Konversi volt → pH/alkohol | Firmware (utama), backend menyimpan nilai mentah | Data tetap bermakna saat offline; backend bisa hitung ulang |
+| Konversi volt → pH/alkohol | Firmware (utama); backend menyimpan nilai mentah | Data tetap bermakna saat offline |
 | Otomasi katup berbasis sensor | **Firmware** | Harus tetap bekerja saat internet/broker mati |
 | Validasi & dedupe | Backend | Mencegah data ganda/rusak masuk DB |
-| Alarm | Backend | Butuh histori & status lintas koneksi |
-| Override manual | Backend → command → firmware | Butuh audit & kontrol akses |
+| Validasi config | Backend + firmware | Backend menolak input tidak valid; firmware menolak config yang tidak masuk akal |
+| Kontrol manual | Backend → command → firmware | Butuh ACK & timeout |
 
-Prinsip: **satu pemilik per keputusan** — firmware memegang kendali real-time katup, backend tidak menjalankan aturan katup paralel.
+Prinsip: **satu pemilik per keputusan** — firmware memegang kendali real-time katup; backend tidak menjalankan aturan katup paralel.
 
-### 7.5 Deployment & Container
-
-**Yang di-container dan yang tidak:**
+### 8.5 Deployment & Container
 
 | Komponen | Container? | Catatan |
 |---|---|---|
-| Firmware ESP32 | **Tidak** | Build/flash via PlatformIO atau Arduino IDE di host; butuh akses USB |
+| Firmware ESP32 | **Tidak** | Build/flash via PlatformIO atau Arduino IDE di host |
 | Mosquitto | Ya | 1883 (dev/LAN), 8883 (prod TLS) |
 | PostgreSQL | Ya | Volume persisten; backup `pg_dump` harian |
-| Backend NestJS | Ya | Port 3000; healthcheck; env dari `.env` |
-| Reverse proxy (Caddy/Nginx) | Ya | TLS otomatis, WebSocket, HTTP→HTTPS |
-| Frontend | Tergantung tim | Container Nginx (prod) atau `vite dev` (dev) |
-| pgAdmin/Adminer | Opsional | Hanya dev; jangan diekspos di prod |
+| Backend NestJS | Ya | Port 3000; healthcheck |
+| Reverse proxy (Caddy/Nginx) | Ya | TLS, WebSocket, HTTP→HTTPS, Basic Auth opsional |
+| Frontend | Tergantung tim | Container Nginx atau `vite dev` |
+| pgAdmin/Adminer | Opsional | Hanya dev |
 
-**Dev vs prod:**
-
-- Dev: `compose.dev.yml`, hot reload, port terbuka, MQTT tanpa TLS hanya di LAN.
-- Prod: `compose.prod.yml`, hanya 80/443/8883 terbuka, DB tidak diekspos, restart policy, secret dari env.
-- Image sama di kedua lingkungan → mengurangi masalah "works on my machine".
-
-**Kebutuhan VPS:** minimal 2 GB RAM (Mosquitto + PostgreSQL + NestJS). 1 GB bisa jalan tetapi mepet.
-
-**Rencana sementara tanpa akses VPS/domain:**
-
-1. Jalankan seluruh stack dengan Docker Compose di laptop.
-2. ESP32 terhubung ke Mosquitto lokal di WiFi yang sama (dev, tanpa TLS).
-3. Frontend diakses lewat Cloudflare Tunnel (HTTPS gratis) atau `ngrok`.
-4. Setelah akses VPS & domain tersedia: daftarkan DuckDNS (atau domain sendiri), terbitkan Let's Encrypt via DNS-01, buka port 8883, lalu `docker compose up -d` di VPS.
-5. Alternatif jika port 8883 tidak bisa dibuka: MQTT via HiveMQ Cloud free tier (backend & ESP32 konek keluar), backend tetap di VPS/lokal.
-6. Alternatif tanpa domain: sertifikat self-signed dengan IP SAN dan CA di-pin di firmware.
-
-**Catatan keamanan:** jangan mengekspos MQTT 1883 tanpa TLS ke internet, walaupun hanya untuk demo.
+- Dev: `compose.dev.yml`, hot reload, MQTT tanpa TLS hanya di LAN.
+- Prod: `compose.prod.yml`, hanya 80/443/8883 terbuka, DB tidak diekspos.
+- VPS minimal 2 GB RAM.
+- Tanpa akses VPS/domain: jalankan Compose di laptop, ESP32 ke Mosquitto lokal, frontend via Cloudflare Tunnel/ngrok. Setelah akses ada: DuckDNS + Let's Encrypt DNS-01, buka 8883, lalu `docker compose up -d`.
+- Jangan mengekspos MQTT 1883 tanpa TLS ke internet.
 
 ---
 
-## 8. Kebutuhan Fungsional
+## 9. Kebutuhan Fungsional
 
-Prioritas memakai MoSCoW: **M** = Must, **S** = Should, **C** = Could.
+Prioritas: **M** = Must, **S** = Should.
 
 ### FR-01 — Akuisisi & validasi sensor (M)
 
-- Membaca DS18B20 (suhu must), DHT22 (suhu & RH udara), pH (ADS1115 A2), MQ-3 (ADS1115 A3), serta A0/A1 sebagai diagnostik opsional.
+- Membaca DS18B20, DHT22, pH (A2), MQ-3 (A3), serta A0/A1 sebagai diagnostik opsional.
 - Sampling internal 2 detik; agregasi rata-rata 10 detik sebelum publish.
-- Validasi: rentang tegangan, deteksi sensor terputus, retry DHT22, cek `DEVICE_DISCONNECTED_C` DS18B20.
-- Nilai tidak valid dikirim sebagai `null` (bukan 0) dan ditandai di `health`.
-- Nilai pH di-constrain 0–14; estimasi alkohol hanya dihitung bila tegangan valid.
+- Validasi: rentang tegangan, deteksi sensor terputus, retry DHT22, cek `DEVICE_DISCONNECTED_C`.
+- Nilai tidak valid dikirim sebagai `null` dan ditandai di `health.sensor_ok`.
+- pH di-constrain 0–14; alkohol hanya dihitung bila tegangan valid.
 
 **Kriteria penerimaan**
-- Mencabut probe pH/DS18B20 tidak membuat firmware crash; field terkait `null` dan alarm sensor muncul di dashboard.
-- Nilai rata-rata 10 detik dikirim tepat satu kali per interval (tidak ada burst).
+- Mencabut probe pH/DS18B20 tidak membuat firmware crash; field terkait `null` dan badge sensor error muncul.
+- Satu nilai agregat dikirim tepat satu kali per interval.
 
-### FR-02 — Konektivitas, waktu, dan buffer offline (M)
+### FR-02 — Konektivitas, waktu, dan buffer RAM (M)
 
-- WiFi reconnect otomatis dengan backoff (1s → 2s → 5s → 10s → 30s, maks 30s).
+- WiFi reconnect otomatis dengan backoff (1s → 2s → 5s → 10s → 30s).
 - MQTT reconnect otomatis; LWT `offline`; heartbeat tiap 30 detik.
-- Sinkronisasi waktu NTP (`pool.ntp.org`, `time.google.com`); timestamp ISO-8601 UTC.
-- Bila waktu belum sync, data diberi flag `time_synced=false` dan `recorded_at` memakai estimasi (epoch + millis), backend menandai kualitas waktu.
-- Buffer offline di LittleFS (NDJSON append-only), minimal 12 jam @10 detik (≈ 4.320 record).
-- Saat reconnect, kirim ulang berurutan (oldest first) dengan rate limit, `buffered=true`.
-- Bila buffer penuh: hapus record tertua, tambah counter `dropped_records`, kirim alarm.
+- NTP (`pool.ntp.org`, `time.google.com`); timestamp ISO-8601 UTC.
+- Buffer RAM 1 jam: 360 record @10 detik; oldest-first saat reconnect; `buffered=true`.
+- Jika penuh: hapus record tertua, tambah `dropped_records`.
+- Buffer hilang saat reboot (kompromi kesederhanaan).
+- Rate replay maksimum 5 pesan/detik.
 
 **Kriteria penerimaan**
-- Internet dimatikan 30 menit → data tetap lengkap setelah online, tanpa duplikat.
-- Broker restart → alat reconnect ≤ 60 detik dan melanjutkan publish.
-- Reboot alat → data buffer sebelumnya tetap terkirim.
+- Internet dimatikan 30 menit → data lengkap setelah online, tanpa duplikat.
+- Broker restart → alat reconnect ≤ 60 detik.
+- Reboot alat → data buffer sebelumnya hilang, tetapi alat kembali online dan melanjutkan publish.
 
-### FR-03 — Manajemen perangkat & konfigurasi (M)
+### FR-03 — Device & config sync (M)
 
-- Satu device terdaftar dengan `device_id` tetap (mis. `fermenter-01`), nama, lokasi, firmware version, status online/offline, `last_seen_at`.
-- Konfigurasi tersimpan di DB dan disinkronkan ke alat: kalibrasi pH (2 titik), R0 MQ-3, ambang alarm, parameter katup, interval publish.
-- Perubahan config dari dashboard dipublish retained + di-ACK; bila alat offline, config diterapkan saat online berikutnya.
-- Riwayat perubahan config disimpan (config version + audit).
-
-**Kriteria penerimaan**
-- Mengubah ambang dari dashboard membuat alat memakai nilai baru ≤ 30 detik setelah online.
-- Alat yang reconnect menerima config terbaru tanpa perlu restart.
-- Config tidak valid ditolak backend (validasi rentang) dan tidak pernah sampai ke alat.
-
-### FR-04 — Batch fermentasi sederhana (M)
-
-- CRUD batch: `name` (wajib), `coffee_type` (wajib), `started_at`, `ended_at` (opsional), `status` (`active`/`ended`), `notes` (opsional).
-- Hanya boleh ada **satu batch aktif** pada satu waktu untuk MVP.
-- Memulai batch baru otomatis mengakhiri batch aktif sebelumnya (dengan konfirmasi di UI) atau ditolak — backend memilih: **ditolak** dengan pesan jelas, user harus mengakhiri batch aktif dulu.
-- Semua reading yang masuk saat batch aktif otomatis diberi `batch_id`.
-- Ringkasan batch: durasi, jumlah data, min/max/rata-rata tiap sensor, jumlah alarm, waktu katup terbuka total.
+- Satu device terdaftar: `device_id`, nama, lokasi, firmware version, status, `last_seen_at`.
+- Config tersimpan di `devices.config` (JSONB) + `config_version` + `config_status`.
+- Perubahan config dari panel pengaturan divalidasi backend, dipublish retained, dan di-ACK alat.
+- Jika alat offline, config menunggu dan diterapkan saat online.
+- Status config: `pending` / `applied` / `rejected`.
 
 **Kriteria penerimaan**
-- Reading sebelum batch dibuat memiliki `batch_id = null`.
-- Mengakhiri batch menghentikan penempelan `batch_id` pada reading berikutnya.
-- Ringkasan batch dapat diekspor CSV.
+- Mengubah ambang membuat alat memakai nilai baru ≤ 30 detik setelah online.
+- Config tidak valid ditolak backend dan tidak pernah sampai ke alat.
+- Alat reconnect menerima config terbaru tanpa restart.
 
-### FR-05 — Monitoring real-time & histori (M)
+### FR-04 — Monitoring real-time & histori (M)
 
-- Endpoint data terbaru per device (1 query ringan untuk kartu dashboard).
-- Grafik histori dengan rentang waktu dan downsampling (`raw`, `1m`, `5m`, `1h`).
-- Data terbaru di-push via WebSocket (`reading.created`), fallback polling 10 detik.
+- Endpoint `GET /api/overview` mengembalikan device + reading terbaru + config.
+- Grafik histori dengan rentang 1 jam / 6 jam / 24 jam dan downsampling.
+- Data terbaru di-push via WebSocket (`reading.created`); fallback polling 10 detik.
 - Zona waktu tampilan `Asia/Jakarta`; penyimpanan UTC.
-- Indikator kualitas data: `null` ditampilkan sebagai gap, bukan garis putus-putus menyesatkan.
-- Ekspor CSV untuk rentang terpilih.
+- Nilai `null` ditampilkan sebagai gap.
+- Tidak ada ekspor.
 
 **Kriteria penerimaan**
-- Grafik 24 jam @1m memuat ≤ 1.500 titik dan tampil < 2 detik.
+- Grafik 24 jam memuat ≤ 1.500 titik dan tampil < 2 detik.
 - Saat WebSocket putus, dashboard tetap update lewat polling.
-- Data out-of-order (hasil buffer) diurutkan berdasarkan `recorded_at`.
+- Data out-of-order diurutkan berdasarkan `recorded_at`.
 
-### FR-06 — Kontrol & otomasi katup gas buang (M)
+### FR-05 — Katup otomatis (M)
 
-Mode: `AUTO` (default), `MANUAL_OPEN`, `MANUAL_CLOSED`.
+Mode `AUTO` adalah default. Aturan dijalankan firmware:
 
-**Aturan otomatis (dieksekusi firmware, parameter dari config):**
-
-1. Buka katup bila `ethanol_mg_l ≥ open_threshold` selama `open_confirm_samples` sampel berturut-turut (default 3 × 10 detik = 30 detik).
-2. Tutup katup bila `ethanol_mg_l ≤ close_threshold` selama `close_confirm_samples` sampel (default 3).
-3. Hysteresis wajib: `close_threshold < open_threshold` (mis. buka 1,0 / tutup 0,6 mg/L) untuk mencegah osilasi.
-4. Batas aman: `max_open_seconds` (default 120 detik) → paksa tutup; `min_closed_seconds` (default 60 detik) → cooldown sebelum boleh buka lagi.
-5. Bila sensor MQ-3 invalid/`null`: tutup katup, kirim alarm; bila `fallback_purge_enabled` aktif, buka periodik sesuai `fallback_purge_interval` (default 10 menit, 30 detik).
-6. Setiap transisi mengirim event `valve.changed` berisi `from`, `to`, `reason`, `trigger_value`, `at`.
-
-**Kontrol manual:**
-- Perintah `open`/`close`/`auto` dari dashboard, dengan `command_id`, `requested_by`, dan TTL 60 detik.
-- Alat wajib mengirim ACK (`applied`/`rejected` + alasan). Backend menandai command `timeout` bila tidak ada ACK.
-- Mode manual berlaku sampai dikembalikan ke `AUTO` atau melewati `manual_override_max_minutes` (default 60 menit), lalu kembali AUTO.
-- Aksi manual tercatat di audit log.
-
-**Keamanan perangkat keras:**
-- Katup default **tertutup** saat boot, power loss, atau firmware crash (fail-closed).
-- Wajib ada relief valve mekanis pada tangki untuk mencegah overpressure bila katup gagal terbuka.
-- Perintah tidak boleh dieksekusi dua kali (idempotensi berdasarkan `command_id`).
+1. Buka bila `ethanol_mg_l ≥ open_threshold` selama `open_confirm_samples` sampel (default 3 × 10 detik).
+2. Tutup bila `ethanol_mg_l ≤ close_threshold` selama `close_confirm_samples` sampel (default 3).
+3. Hysteresis wajib: `close_threshold < open_threshold`.
+4. `max_open_s` (default 120 detik) → paksa tutup.
+5. `min_closed_s` (default 60 detik) → cooldown sebelum boleh buka lagi.
+6. Sensor MQ-3 invalid → tutup katup + fallback purge periodik (default 10 menit, 30 detik).
+7. Setiap transisi mengirim event `valve.changed` dengan `from`, `to`, `reason`, `trigger_value`, `at`.
 
 **Kriteria penerimaan**
-- Nilai alkohol naik melewati ambang → katup terbuka setelah 3 sampel konfirmasi, bukan seketika (anti-noise).
+- Nilai alkohol melewati ambang → katup terbuka setelah 3 sampel konfirmasi, bukan seketika.
 - Nilai turun melewati ambang bawah → katup tertutup, tidak berkedip.
-- Katup tidak pernah terbuka > `max_open_seconds` tanpa perintah manual baru.
-- Mencabut sensor MQ-3 → katup tertutup + alarm.
-- Perintah manual saat alat offline berakhir `timeout` di backend dan tidak dieksekusi saat alat online kembali (kecuali user mengirim ulang).
+- Katup tidak pernah terbuka > `max_open_s` tanpa perintah manual baru.
+- Mencabut sensor MQ-3 → katup tertutup + fallback purge.
 
-### FR-07 — Alarm di dashboard (M)
+### FR-06 — Katup manual (M)
 
-Jenis alarm:
-
-| Kode | Kondisi | Severity |
-|---|---|---|
-| `TEMP_OUT_OF_RANGE` | suhu must di luar ambang selama 3 sampel | warning |
-| `PH_OUT_OF_RANGE` | pH di luar ambang selama 3 sampel | warning |
-| `ETHANOL_HIGH` | estimasi alkohol di atas ambang tinggi | warning |
-| `SENSOR_INVALID` | sensor `null`/terputus > 60 detik | critical |
-| `DEVICE_OFFLINE` | tidak ada heartbeat > 90 detik | critical |
-| `VALVE_OPEN_TOO_LONG` | katup terbuka > `max_open_seconds` | critical |
-| `BUFFER_NEAR_FULL` | buffer > 80% | warning |
-| `CLOCK_UNSYNCED` | waktu tidak sync > 10 menit | info |
-
-- Siklus: `active` → `acknowledged` → `resolved` (otomatis saat kondisi normal, atau manual).
-- Dedupe: satu alarm aktif per `(device_id, code)`; tidak membuat baris baru tiap sampel.
-- Cooldown notifikasi UI: minimal 5 menit per kode.
-- Riwayat alarm dapat difilter dan diekspor.
+- Perintah `open` / `close` / `auto` dari dashboard.
+- `command_id`, `requested_by` (opsional, tanpa login), TTL 60 detik.
+- Alat wajib ACK (`applied`/`rejected` + alasan).
+- Backend menandai `timeout` bila tidak ada ACK dalam 10 detik.
+- Mode manual berlaku sampai dikembalikan ke AUTO atau melewati `manual_override_max_min` (default 60 menit).
+- Maksimal 1 perintah per 2 detik.
+- Tidak ada tabel audit; aksi dicatat di log backend.
 
 **Kriteria penerimaan**
-- Kondisi abnormal 10 menit menghasilkan **satu** alarm aktif, bukan 60.
-- Alarm otomatis `resolved` saat nilai kembali normal.
-- Alarm `DEVICE_OFFLINE` muncul ≤ 2 menit setelah alat mati.
+- Klik Buka → katup terbuka dan status berubah setelah ACK.
+- Tanpa ACK → status `timeout` dan UI memberi tahu.
+- Perintah saat alat offline tidak dieksekusi saat alat online kembali.
+- Setelah 60 menit mode manual, alat kembali ke AUTO.
 
-### FR-08 — Autentikasi & keamanan akses (M)
+### FR-07 — Panel pengaturan (M)
 
-- Login username/password; password di-hash Argon2id (atau bcrypt cost ≥ 12).
-- JWT access token (8 jam) + refresh token (7 hari, rotasi).
-- Semua endpoint kecuali `/auth/login` dan `/health` memerlukan token.
-- Rate limit login: 5 percobaan/menit per IP+username.
-- Device memakai kredensial MQTT terpisah (bukan akun user).
-- CORS hanya untuk origin frontend yang dikonfigurasi.
-- Validasi input ketat (class-validator/zod) dan error yang tidak membocorkan detail internal.
+- Form kalibrasi pH: V1/pH1, V2/pH2; tampilkan tegangan live.
+- Form MQ-3: R0, RL, Vcc, a/b; tampilkan tegangan live.
+- Form ambang: suhu must, suhu udara, RH, pH, alkohol.
+- Form parameter katup: semua parameter di §10.2.
+- Validasi: `0 < close_threshold < open_threshold`, `max_open_s ≥ 10`, `min_closed_s ≥ 10`, `open_confirm_samples ≥ 1`, rentang sensor wajar.
+- Simpan → `PUT /api/config` → config version baru → publish → ACK.
+- Tampilkan status config dan waktu terakhir diubah.
 
 **Kriteria penerimaan**
-- Password tidak pernah muncul di log/response.
-- Token kedaluwarsa → 401 dengan pesan generik.
-- Device tidak bisa publish ke topik device lain (ACL diuji).
+- Input tidak valid ditolak dengan pesan jelas.
+- Config tersimpan meski alat offline dan diterapkan saat online.
+- Alat menolak config → status `rejected` + alasan ditampilkan.
 
-### FR-09 — Audit log (S)
+### FR-08 — Badge status (M)
 
-Mencatat: login sukses/gagal, perubahan config, kontrol manual katup, pembuatan/penutupan batch, acknowledge alarm, ekspor data. Field: `actor`, `action`, `target`, `before`, `after`, `ip`, `at`.
+- Badge online/offline, sensor error, buffer pending, config pending/rejected, mode & posisi katup.
+- Kartu sensor disorot bila nilainya melewati ambang §10.2 (tanpa tabel alarm).
+- Tidak ada tabel alarm, acknowledge, atau riwayat alarm.
+- Badge dihitung dari reading terbaru + status koneksi.
 
-### FR-10 — Ringkasan dashboard (S)
-
-Satu endpoint `GET /dashboard/summary` mengembalikan: status device, batch aktif, reading terbaru, status katup, jumlah alarm aktif, uptime data hari ini. Tujuan: mengurangi jumlah request saat halaman dibuka.
+**Kriteria penerimaan**
+- Alat mati → badge offline ≤ 30 detik.
+- Sensor dicabut → badge sensor error muncul.
+- Buffer terisi → badge buffer menampilkan jumlah record.
+- Suhu/pH melewati ambang → kartu berubah warna, tanpa membuat baris alarm.
 
 ---
 
-## 9. Aturan Bisnis & Parameter Default
+## 10. Aturan Bisnis & Parameter Default
 
-> Semua angka di bawah adalah **nilai awal untuk demo**, bukan klaim agronomis. Wajib divalidasi dengan literatur/dosen pembimbing dan hasil kalibrasi lapangan.
+> Semua angka adalah **nilai awal untuk demo**, bukan klaim agronomis. Wajib divalidasi dengan literatur/dosen dan hasil kalibrasi.
 
-### 9.1 Konversi sensor
+### 10.1 Konversi sensor
 
 **pH (2 titik):**
 ```
 pH = pH1 + (V1 - V) * (pH2 - pH1) / (V1 - V2)
 ```
-- Modul pH yang dipakai menghasilkan **2,50 V pada pH 7** (hasil ukur). Kode lama memakai `TEGANGAN_PH7 = 3.00`, sehingga pH terbaca **+2,78 lebih tinggi** (pH 4,0 tampil ~6,78). Konstanta ini wajib dikoreksi sebelum data dipakai.
-- Kalibrasi dengan buffer pH 4,01 dan 6,86. Perkiraan tegangan dengan slope 0,18 V/pH:
+
+- Modul pH terukur **2,50 V pada pH 7**. Kode lama memakai `TEGANGAN_PH7 = 3.00`, sehingga pH terbaca **+2,78 lebih tinggi** (pH 4,0 tampil ~6,78). Konstanta wajib dikoreksi.
+- Kalibrasi buffer pH 4,01 dan 6,86. Perkiraan tegangan dengan slope 0,18 V/pH:
 
 | Buffer | Tegangan |
 |---|---|
@@ -392,10 +458,10 @@ pH = pH1 + (V1 - V) * (pH2 - pH1) / (V1 - V2)
 | pH 5,50 | 3,27 V |
 | pH 3,80 | 3,08 V |
 
-- Simpan `ph_v1, ph_1, ph_v2, ph_2` di config; nilai lama `TEGANGAN_PH7` & `SENSITIVITAS_PH` diganti.
-- Prosedur: bilas probe dengan air suling → keringkan dengan tisu → celup buffer 4,01 (30–60 detik) → catat V1 → bilas → buffer 6,86 → catat V2. Simpan probe di larutan KCl saat tidak dipakai.
-- Kalibrasi ulang setiap kali wiring atau gain ADS1115 berubah.
-- Kompensasi suhu pH: opsional (backlog); pada 20–30 °C error kecil. Tampilkan catatan bila tidak diterapkan.
+- Prosedur: bilas probe dengan air suling → keringkan → buffer 4,01 (30–60 detik) → catat V1 → bilas → buffer 6,86 → catat V2.
+- Simpan probe di larutan KCl saat tidak dipakai.
+- Kalibrasi ulang setiap wiring/gain ADS berubah.
+- Kompensasi suhu pH: opsional (backlog); pada 20–30 °C error kecil.
 
 **MQ-3 (estimasi alkohol):**
 ```
@@ -403,20 +469,21 @@ Rs = ((Vcc - Vout) / Vout) * RL
 ratio = Rs / R0
 ethanol_mg_l = a * pow(ratio, b)
 ```
+
 - `a` dan `b` dari kurva datasheet modul (kode saat ini: `0.4 * ratio^-1.43`).
-- **Burn-in 24–48 jam** sebelum kalibrasi; heater harus mendapat 5 V (±150 mA).
-- `R0` adalah hasil kalibrasi sesuai definisi datasheet. Untuk MQ-3, R0 umumnya mengacu pada konsentrasi referensi (mis. 0,4 mg/L alkohol), **bukan otomatis Rs udara bersih**. Jangan pakai placeholder `10.0`.
-- Pembacaan 0,016 V dengan `RL = 10 kΩ` berarti `Rs ≈ 3,1 MΩ`; ini indikasi sensor belum burn-in, heater tidak aktif, atau AOUT tidak terhubung. Periksa dulu sebelum menyimpulkan kadar alkohol.
-- Verifikasi nilai `RL` pada modul (10 kΩ vs 1 kΩ); nilai yang salah membuat perhitungan bias.
-- Estimasi ini **tidak selektif** (alkohol, aseton, LPG, asap, kelembaban). Dashboard wajib memberi label "estimasi", bukan "kadar alkohol absolut".
+- **Burn-in 24–48 jam** sebelum kalibrasi; heater 5 V (±150 mA).
+- `R0` mengikuti definisi datasheet (umumnya pada konsentrasi referensi, mis. 0,4 mg/L alkohol), bukan otomatis Rs udara bersih. Jangan pakai placeholder `10.0`.
+- Pembacaan 0,016 V dengan `RL = 10 kΩ` → `Rs ≈ 3,1 MΩ`; indikasi belum burn-in, heater mati, atau AOUT tidak terhubung.
+- Verifikasi `RL` modul (10 kΩ vs 1 kΩ).
+- Estimasi **tidak selektif** (alkohol, aseton, LPG, asap, kelembaban). Label dashboard: "estimasi".
 
 **Validasi:**
-- pH valid bila `0.1 V ≤ V ≤ 3.5 V` (sesuaikan modul; modul ini 2,5–3,1 V).
-- MQ-3 valid bila `0.05 V < V < Vcc_mq3` dan hasil rasio masuk akal. Di bawah 0,05 V → `null` + alarm sensor.
+- pH valid bila `0.1 V ≤ V ≤ 3.5 V`.
+- MQ-3 valid bila `0.05 V < V < Vcc_mq3`; di bawah 0,05 V → `null` + badge sensor error.
 - Tegangan analog tidak boleh melebihi `VDD + 0.3 V` (ADS1115 VDD 5 V → 5,3 V).
 - Suhu valid `-10…60 °C`; RH `0…100 %`.
 
-### 9.2 Ambang default (dapat diubah dari dashboard)
+### 10.2 Ambang default
 
 | Parameter | Nilai awal | Satuan |
 |---|---|---|
@@ -424,110 +491,98 @@ ethanol_mg_l = a * pow(ratio, b)
 | Suhu udara min / max | 18 / 32 | °C |
 | Kelembaban min / max | 60 / 90 | % |
 | pH min / max | 3,8 / 5,5 | pH |
-| Alkohol tinggi (alarm) | 2,0 | mg/L (estimasi) |
+| Alkohol tinggi (badge) | 2,0 | mg/L (estimasi) |
 | `open_threshold` katup | 1,0 | mg/L |
 | `close_threshold` katup | 0,6 | mg/L |
 | `open_confirm_samples` | 3 | sampel |
 | `close_confirm_samples` | 3 | sampel |
-| `max_open_seconds` | 120 | detik |
-| `min_closed_seconds` | 60 | detik |
-| `manual_override_max_minutes` | 60 | menit |
+| `max_open_s` | 120 | detik |
+| `min_closed_s` | 60 | detik |
+| `manual_override_max_min` | 60 | menit |
 | `fallback_purge_enabled` | true | — |
-| `fallback_purge_interval` | 600 | detik |
-| `fallback_purge_duration` | 30 | detik |
+| `fallback_purge_interval_s` | 600 | detik |
+| `fallback_purge_duration_s` | 30 | detik |
 | Interval publish | 10 | detik |
 | Heartbeat | 30 | detik |
 
-Aturan validasi: `0 < close_threshold < open_threshold`, `max_open_seconds ≥ 10`, `min_closed_seconds ≥ 10`, `open_confirm_samples ≥ 1`.
+Validasi: `0 < close_threshold < open_threshold`, `max_open_s ≥ 10`, `min_closed_s ≥ 10`, `open_confirm_samples ≥ 1`.
 
-### 9.3 State machine katup
+### 10.3 State machine katup
 
 ```mermaid
 stateDiagram-v2
     [*] --> CLOSED
     CLOSED --> OPEN: ethanol >= open_threshold<br/>(N sampel) & cooldown lewat
     OPEN --> CLOSED: ethanol <= close_threshold<br/>(N sampel)
-    OPEN --> CLOSED: max_open_seconds tercapai
+    OPEN --> CLOSED: max_open_s tercapai
     CLOSED --> OPEN: manual open (TTL)
     OPEN --> CLOSED: manual close
     OPEN --> CLOSED: sensor invalid / fault
     CLOSED --> CLOSED: fallback purge (buka-tutup terjadwal)
 ```
 
-Catatan: `fallback purge` sebaiknya diimplementasikan sebagai sub-state `PURGE` agar tidak bertabrakan dengan aturan sensor; log tetap mencatat `reason`.
-
-### 9.4 Retensi data
+### 10.4 Buffer & retensi
 
 | Data | Retensi |
 |---|---|
 | Reading mentah 10 detik | 30 hari |
-| Agregat 1 menit | 1 tahun |
-| Alarm & audit | 1 tahun |
-| Command log | 90 hari |
+| Config | 1 baris aktif per device |
+| Buffer offline | RAM 1 jam (360 record) |
+| Pending command | In-memory, maksimal 60 detik |
 
-Agregat 1 menit dibuat oleh job berkala (cron) dari reading mentah: `avg/min/max/count` per sensor.
+Tidak ada tabel agregat. Downsampling grafik dilakukan saat query (`date_trunc`/bucket).
+
+### 10.5 Aturan badge
+
+| Badge | Aturan |
+|---|---|
+| Online | LWT `online` dan `last_seen_at` ≤ 30 detik |
+| Offline | LWT `offline` atau `last_seen_at` > 30 detik |
+| Sensor error | Ada `null` di reading terbaru |
+| Di luar ambang | Bandingkan reading terbaru dengan `thresholds`; hanya sorotan UI, bukan alarm |
+| Buffer pending | `buffer_pending > 0` |
+| Config pending | `config_status = pending` |
+| Config rejected | `config_status = rejected` |
+| Valve | `valve_state` + `valve_mode` dari reading terbaru |
 
 ---
 
-## 10. Model Data
+## 11. Model Data
 
-### 10.1 ERD
+### 11.1 ERD
 
 ```mermaid
 erDiagram
-    USERS ||--o{ AUDIT_LOGS : performs
-    USERS ||--o{ COMMANDS : requests
     DEVICES ||--o{ READINGS : produces
-    DEVICES ||--o{ ALERTS : raises
-    DEVICES ||--o{ COMMANDS : receives
-    DEVICES ||--o{ CONFIG_VERSIONS : has
-    DEVICES ||--o{ BATCHES : runs
-    BATCHES ||--o{ READINGS : groups
 ```
 
-### 10.2 Tabel
-
-**users**
-`id (uuid, pk)`, `username (unique)`, `password_hash`, `display_name`, `created_at`, `last_login_at`.
+### 11.2 Tabel
 
 **devices**
-`id (uuid, pk)`, `device_id (text, unique, mis. fermenter-01)`, `name`, `location`, `firmware_version`, `status (online|offline)`, `last_seen_at`, `active_batch_id (fk, nullable)`, `created_at`.
-
-**config_versions**
-`id`, `device_id (fk)`, `version (int)`, `payload (jsonb)`, `created_by (fk users)`, `created_at`, `applied_at`, `ack_status (pending|applied|rejected)`.
-Config aktif = versi terbaru yang `applied`.
-
-**batches**
-`id (uuid, pk)`, `device_id (fk)`, `name`, `coffee_type`, `status (active|ended)`, `started_at`, `ended_at`, `notes`, `created_by`, `created_at`.
-Constraint: partial unique index `(device_id) WHERE status='active'`.
+`id (uuid, pk)`, `device_id (text, unique, mis. fermenter-01)`, `name`, `location`, `firmware_version`, `status (online|offline)`, `last_seen_at`, `config (jsonb)`, `config_version (int)`, `config_status (pending|applied|rejected)`, `config_updated_at`, `created_at`.
 
 **readings**
-`id (bigserial)`, `device_id (fk)`, `batch_id (fk, nullable)`, `msg_id (text)`, `recorded_at (timestamptz)`, `received_at (timestamptz)`, `buffered (bool)`, `time_synced (bool)`,
-`suhu_must_c`, `suhu_udara_c`, `kelembaban_pct`, `ph`, `ethanol_mg_l`, `ph_v`, `mq3_v`, `aux_v0`, `aux_v1`, `rssi`, `uptime_s`, `free_heap`, `valve_state`, `valve_mode`.
+`id (bigserial, pk)`, `device_id (fk)`, `msg_id (text)`, `recorded_at (timestamptz)`, `received_at (timestamptz)`, `buffered (bool)`, `time_synced (bool)`,
+`suhu_must_c`, `suhu_udara_c`, `kelembaban_pct`, `ph`, `ethanol_mg_l`, `ph_v`, `mq3_v`, `aux_v0`, `aux_v1`, `valve_state`, `valve_mode`, `rssi`, `uptime_s`, `free_heap`, `buffer_pending`.
 Index: unique `(device_id, msg_id)`, index `(device_id, recorded_at desc)`.
-Partisi bulanan (opsional untuk MVP; siapkan bila data > 5 juta baris).
 
-**readings_1m** (agregat)
-`device_id`, `bucket (timestamptz)`, `suhu_must_avg/min/max`, `ph_avg/min/max`, `ethanol_avg/min/max`, `count`. PK `(device_id, bucket)`.
+Tidak ada tabel `users`, `batches`, `alerts`, `audit_logs`, `commands`, `config_versions`, `readings_1m`. Pending command disimpan di memori backend.
 
-**alerts**
-`id`, `device_id`, `batch_id (nullable)`, `code`, `severity`, `status (active|acknowledged|resolved)`, `message`, `value`, `opened_at`, `acknowledged_at`, `acknowledged_by`, `resolved_at`.
-Partial unique: `(device_id, code) WHERE status='active'`.
+### 11.3 Downsampling
 
-**commands**
-`id (uuid)`, `device_id`, `type (valve_open|valve_close|valve_auto|config_sync)`, `payload (jsonb)`, `status (pending|acknowledged|applied|rejected|timeout)`, `requested_by`, `created_at`, `sent_at`, `acked_at`, `expires_at`, `error`.
+| Rentang | Bucket |
+|---|---|
+| 1 jam | raw 10 detik |
+| 6 jam | 1 menit |
+| 24 jam | 5 menit |
 
-**audit_logs**
-`id`, `actor_user_id (nullable)`, `action`, `target_type`, `target_id`, `before (jsonb)`, `after (jsonb)`, `ip`, `created_at`.
-
-**device_events** (opsional)
-`id`, `device_id`, `type (valve_changed|boot|error|buffer_full|clock_sync)`, `payload (jsonb)`, `recorded_at`.
+Query mengembalikan `avg` per bucket; nilai `null` diabaikan. Batas maksimum 1.500 titik per request.
 
 ---
 
-## 11. Kontrak Integrasi
+## 12. Kontrak Integrasi
 
-### 11.1 Topik MQTT
+### 12.1 Topik MQTT
 
 Prefix: `kopi/v1/{device_id}`
 
@@ -544,10 +599,10 @@ Prefix: `kopi/v1/{device_id}`
 Aturan:
 - ACL: device hanya boleh publish/subscribe ke topik dengan `{device_id}` miliknya.
 - Payload maksimum 4 KB.
-- Semua payload JSON UTF-8, field waktu ISO-8601 UTC.
-- Backend mengabaikan pesan dengan skema tidak valid dan mencatat metrik `invalid_payload`.
+- JSON UTF-8, waktu ISO-8601 UTC.
+- Backend mengabaikan payload tidak valid dan mencatat metrik `invalid_payload`.
 
-### 11.2 Payload telemetry
+### 12.2 Payload telemetry
 
 ```json
 {
@@ -594,16 +649,13 @@ Aturan:
 }
 ```
 
-`batch_id` **tidak** dikirim alat; backend mengaitkan berdasarkan batch aktif saat `recorded_at` diterima.
-
-### 11.3 Payload command
+### 12.3 Payload command
 
 ```json
 {
   "schema": 1,
   "command_id": "0f0d4c2e-6a6e-4f3e-9a0e-2b7c1d9e5f11",
   "type": "valve_open",
-  "requested_by": "user:iqbal",
   "issued_at": "2026-11-27T07:20:00.000Z",
   "expires_at": "2026-11-27T07:21:00.000Z",
   "params": { "duration_s": 30 }
@@ -621,321 +673,7 @@ ACK:
 }
 ```
 
-### 11.4 REST API
-
-Base: `/api/v1`. Auth: `Authorization: Bearer <jwt>`.
-
-| Method | Path | Fungsi |
-|---|---|---|
-| POST | `/auth/login` | Login, kembalikan access + refresh |
-| POST | `/auth/refresh` | Perbarui access token |
-| GET | `/auth/me` | Profil user |
-| GET | `/dashboard/summary` | Ringkasan untuk halaman utama |
-| GET | `/devices` | Daftar device |
-| GET | `/devices/:id` | Detail + status |
-| PATCH | `/devices/:id` | Ubah nama/lokasi |
-| GET | `/devices/:id/config` | Config aktif |
-| PUT | `/devices/:id/config` | Simpan config baru + publish ke alat |
-| GET | `/devices/:id/readings/latest` | Reading terbaru |
-| GET | `/devices/:id/readings` | Histori (`from`, `to`, `interval=raw|1m|5m|1h`, `limit`, `cursor`) |
-| GET | `/devices/:id/readings/export` | CSV |
-| POST | `/devices/:id/commands` | Kirim perintah katup (`valve_open/close/auto`) |
-| GET | `/devices/:id/commands` | Riwayat perintah |
-| GET | `/devices/:id/events` | Event alat (katup, boot, error) |
-| GET | `/batches` | Daftar batch |
-| POST | `/batches` | Buat batch |
-| GET | `/batches/:id` | Detail batch |
-| PATCH | `/batches/:id` | Ubah nama/jenis/catatan |
-| POST | `/batches/:id/end` | Akhiri batch |
-| GET | `/batches/:id/summary` | Statistik batch |
-| GET | `/alerts` | Daftar alarm (`status`, `severity`) |
-| POST | `/alerts/:id/ack` | Acknowledge |
-| POST | `/alerts/:id/resolve` | Resolve manual |
-| GET | `/audit-logs` | Audit (pagination) |
-| GET | `/health` | Health check (tanpa auth) |
-
-Konvensi:
-- Error: `{ "error": { "code": "VALIDATION_ERROR", "message": "...", "details": [...] } }`.
-- Pagination: `limit` (default 100, max 1000) + `cursor`.
-- Waktu: ISO-8601 UTC; frontend mengonversi ke Asia/Jakarta.
-- Rentang histori maksimum 31 hari per request; di luar itu wajib `interval` agregat.
-- OpenAPI 3.1 dihasilkan dari decorator dan disajikan di `/api/docs` (mode dev).
-
-### 11.5 WebSocket
-
-Endpoint: `/ws` (Socket.IO atau native WS). Auth via token saat handshake. Room per `device_id`.
-
-| Event | Arah | Payload |
-|---|---|---|
-| `reading.created` | server → client | objek reading + `batch_id` |
-| `device.status` | server → client | `{ device_id, status, last_seen_at }` |
-| `valve.changed` | server → client | `{ device_id, from, to, reason, at }` |
-| `alert.created` | server → client | objek alert |
-| `alert.updated` | server → client | objek alert |
-| `config.updated` | server → client | `{ device_id, version }` |
-| `command.updated` | server → client | objek command |
-
-Fallback: jika WS gagal 3× reconnect, frontend polling `GET /readings/latest` tiap 10 detik.
-
-### 11.6 Data seed untuk frontend
-
-- 1 user demo, 1 device, 1 batch aktif, 24 jam reading sintetis (10 detik) + beberapa alarm dan command.
-- Endpoint mock opsional (Prism/MSW) dari OpenAPI agar frontend tidak menunggu backend selesai.
-- Skrip `npm run seed:demo` dan `npm run seed:reset`.
-
----
-
-## 12. Spesifikasi Firmware (Penyempurnaan)
-
-### 12.1 Peta pin (dipertahankan)
-
-| Fungsi | GPIO | Catatan |
-|---|---|---|
-| DHT22 data | 15 | pull-up 10k ke 3,3 V |
-| DS18B20 data | 16 | pull-up 4,7k ke 3,3 V, probe waterproof di must |
-| Relay/katup | 17 | low-trigger, default HIGH (tertutup), tambah pull-up eksternal |
-| I2C SDA | 21 | ke ADS1115 lewat level shifter (sisi ESP32 3,3 V) |
-| I2C SCL | 22 | ke ADS1115 lewat level shifter (sisi ESP32 3,3 V) |
-| ADS1115 VDD | — | 5 V; pull-up I2C mengikuti VDD → wajib level shifter |
-| ADS1115 gain | — | `GAIN_TWOTHIRDS` (±6,144 V) karena input MQ-3 bisa mendekati 5 V |
-| ADS1115 A0/A1 | — | diagnostik opsional |
-| ADS1115 A2 | — | pH, langsung, 2,5–3,1 V |
-| ADS1115 A3 | — | MQ-3, langsung, 0–5 V |
-
-### 12.2 Arsitektur firmware
-
-- **Non-blocking scheduler** berbasis `millis()` untuk: sampling 2 s, publish 10 s, heartbeat 30 s, cek config/command, valve evaluation 1 s.
-- Tidak ada `delay()` > 20 ms di loop utama.
-- DS18B20 memakai mode non-blocking (`setWaitForConversion(false)` + baca pada siklus berikutnya).
-- Pembacaan serial non-blocking (parser baris), bukan `readStringUntil` yang memblokir.
-- Watchdog task (30 s) dan reset terkontrol bila loop macet.
-- Re-init ADS1115/I2C bila bus error; reconnect WiFi/MQTT dengan backoff.
-- Publikasi memakai QoS 1; simpan `seq` di NVS agar tetap naik setelah reboot.
-
-### 12.3 State machine koneksi
-
-`BOOT → WIFI_CONNECTING → TIME_SYNC → MQTT_CONNECTING → ONLINE → (DEGRADED saat buffer terisi) → WIFI_CONNECTING/MQTT_CONNECTING` bila putus.
-
-Indikator LED onboard: cepat = connecting, lambat = online, mati = error kritis.
-
-### 12.4 Buffer offline
-
-- Format NDJSON di LittleFS: `{"msg_id","recorded_at","payload"}`.
-- Kapasitas target ≥ 5.000 record (12 jam @10 s) dengan batas ukuran file (mis. 1,5 MB).
-- Write atomic (tulis ke file sementara lalu rename) untuk menghindari korupsi saat reboot.
-- Replay oldest-first, maksimum 5 pesan/detik, hapus setelah ACK publish (QoS 1).
-- `msg_id = {device_id}:{boot_id}:{seq}` agar unik lintas reboot.
-
-### 12.5 Konfigurasi & kalibrasi
-
-- Config disimpan di NVS dan diperbarui dari topik `config` (retained).
-- Firmware memvalidasi config (rentang, `close < open`); config invalid ditolak + ACK `rejected`.
-- Mode kalibrasi pH 2 titik dapat dipicu dari dashboard (command `calibrate_ph`), dengan alur: masukkan probe ke buffer 1 → simpan V1, buffer 2 → simpan V2 → hitung slope/offset → ACK.
-- Nilai kalibrasi ditampilkan di dashboard beserta waktu terakhir kalibrasi.
-
-### 12.6 Keamanan firmware
-
-- Kredensial WiFi & MQTT disimpan di NVS/`config.h` yang tidak di-commit; sediakan `config.h.example`.
-- MQTT TLS dengan CA root; verifikasi hostname.
-- Jangan pernah log password/token.
-- Provisioning awal: WiFiManager captive portal (opsional) atau konfigurasi via Serial.
-
-### 12.7 Perbaikan terhadap kode saat ini
-
-| # | Temuan pada kode sekarang | Dampak | Rekomendasi |
-|---|---|---|---|
-| 1 | `delay(5)` × 10 saat baca ADS1115 | memblokir loop ~50 ms | scheduler non-blocking / baca 1 sampel per tick |
-| 2 | `sensors.requestTemperatures()` blocking ~750 ms | MQTT/loop tersendat | mode async + `setWaitForConversion(false)` |
-| 3 | `Serial.readStringUntil()` | bisa memblokir hingga timeout | parser baris non-blocking |
-| 4 | Belum ada WiFi/MQTT | data tidak masuk backend | WiFiManager + MQTT TLS + reconnect backoff |
-| 5 | Belum ada NTP | timestamp tidak valid | NTP + flag `time_synced` |
-| 6 | Belum ada buffer offline | data hilang saat internet putus | LittleFS NDJSON + replay |
-| 7 | `TEGANGAN_PH7 = 3.00` padahal terukur **2,50 V** | pH bias **+2,78** (pH 4 terbaca ~6,78) | ganti ke kalibrasi 2 titik; verifikasi buffer 4,01 & 6,86 |
-| 8 | `R0_MQ3 = 10.0` placeholder; belum burn-in | estimasi alkohol tidak akurat; 0,016 V → Rs ≈ 3,1 MΩ | burn-in 24–48 jam, cek heater 5 V/150 mA, kalibrasi R0 sesuai datasheet |
-| 9 | ADS1115 VDD 5 V + I2C ke ESP32 3,3 V | `VIH` = 3,5 V; pull-up 5 V berisiko merusak pin ESP32 | **level shifter I2C** (Jalur A) atau pindah VDD ADS ke 3,3 V (Jalur B) |
-| 10 | MQ-3 langsung ke A3 dengan `GAIN_ONE` (±4,096 V) | output MQ-3 bisa >4,096 V → saturasi | `GAIN_TWOTHIRDS` (±6,144 V) atau pembagi 2:1 + `GAIN_ONE` |
-| 11 | Modul pH ber-offset 2,5 V, single-ended | output tetap positif 0–5 V; aman di A2 | verifikasi rentang; pembagi opsional selama ≤5,3 V (VDD 5 V) |
-| 12 | Tidak ada validasi/median filter | noise & nilai aneh masuk | median 5 sampel + rentang valid |
-| 13 | Tidak ada watchdog | firmware bisa hang | task watchdog + reset |
-| 14 | Urutan `digitalWrite` sebelum `pinMode` | benar untuk hindari glitch, tapi rapuh | pertahankan + pull-up eksternal + fail-closed |
-| 15 | Belum ada `msg_id` | duplikat saat retry | `msg_id` + dedupe backend |
-| 16 | A0/A1 dibaca tapi tidak dipakai | payload membengkak | kirim sebagai `aux` opsional atau hapus |
-| 17 | Tidak ada OTA | update manual ke lokasi | backlog (bukan MVP) |
-| 18 | Belum ada indikator status koneksi | sulit debug di lapangan | LED status + event `boot`/`error` |
-
----
-
-## 13. Kebutuhan Non-Fungsional
-
-| Kategori | Kebutuhan |
-|---|---|
-| Performa | Ingest 1 msg/10 s; API p95 < 300 ms; WS latency < 1 s; dashboard awal < 2 s |
-| Skalabilitas | Siap untuk 20 device tanpa perubahan skema (MVP 1 device) |
-| Keandalan | Reconnect otomatis; tidak ada kehilangan data ≤ 12 jam offline; dedupe idempoten |
-| Ketersediaan | Target 99% / bulan (best effort untuk tugas kuliah) |
-| Keamanan | TLS untuk MQTT & HTTPS; Argon2id/bcrypt; JWT; validasi input; ACL device; rate limit; secret via env |
-| Privasi | Hanya data akun & operasional; tidak ada PII pihak ketiga |
-| Maintainability | TypeScript strict; ESLint/Prettier; unit test untuk konversi & aturan; migrasi Prisma; Docker Compose |
-| Observability | Log terstruktur (pino); `/health`; metrik dasar (msg/detik, invalid payload, buffer replay) |
-| Biaya | VPS ≤ Rp 150.000/bulan; semua komponen open source |
-| Kompatibilitas | Chrome/Edge/Firefox versi terbaru; layout responsif minimal tablet |
-| Waktu | Penyimpanan UTC; tampilan Asia/Jakarta; NTP di alat |
-| Retensi | Sesuai §9.4; backup harian DB (pg_dump) ke object storage/VPS lain |
-| Deployment | Docker Compose; dev/prod parity; VPS ≥ 2 GB; firmware tidak di-container |
-| Keselamatan hardware | Level shifter I2C; input analog ≤ VDD+0,3 V; katup fail-closed |
-
----
-
-## 14. Rencana Pengujian & Kriteria Penerimaan
-
-### 14.1 Unit test
-
-- Konversi pH 2 titik & MQ-3 (termasuk input invalid).
-- State machine katup: hysteresis, konfirmasi sampel, max open, cooldown, fallback purge.
-- Aturan alarm: dedupe, resolve otomatis, cooldown.
-- Auth: hash, JWT expiry, rate limit.
-- Validasi config (menolak `close >= open`).
-
-### 14.2 Integration test
-
-- MQTT publish → ingest → DB → WS event.
-- Replay buffer: 100 pesan out-of-order & duplikat → tepat 100 baris unik.
-- Config update → publish retained → ACK → config aktif berubah.
-- Command manual → ACK → status command benar; tanpa ACK → timeout.
-- Device offline (LWT) → alarm `DEVICE_OFFLINE`.
-
-### 14.3 Uji perangkat keras
-
-| Uji | Prosedur | Kriteria |
-|---|---|---|
-| pH | Celup ke buffer 4,01 & 6,86 | error ≤ ±0,1 pH setelah kalibrasi |
-| pH titik nol | Probe di buffer pH 7 | 2,50 V ±0,1 V di A2 |
-| I2C level | Ukur SDA/SCL idle di sisi ESP32 | ≤3,3 V; komunikasi stabil |
-| ADS1115 gain | Masukkan tegangan referensi 2,5 V ke A2 | error ≤ ±5 mV |
-| DS18B20 | Bandingkan dengan termometer referensi | error ≤ ±0,5 °C |
-| DHT22 | Bandingkan dengan hygrometer | suhu ±0,5 °C, RH ±5% |
-| MQ-3 burn-in | Heater 5 V selama 24–48 jam | arus ±150 mA; AOUT stabil |
-| MQ-3 | Udara bersih + paparan alkohol uji | tren naik/turun konsisten; nilai absolut = estimasi |
-| Katup | Siklus buka/tutup 100× | tidak macet, tidak ada osilasi |
-| Power loss | Cabut daya saat katup terbuka | katup tertutup, alat boot normal, buffer utuh |
-
-### 14.4 Uji ketahanan
-
-- Internet mati 30 menit, 2 jam, 12 jam.
-- Broker restart; VPS reboot.
-- Sensor dicabut satu per satu.
-- Token kedaluwarsa saat dashboard terbuka.
-- 5 klien dashboard bersamaan.
-
-### 14.5 Definisi selesai (Definition of Done)
-
-- Semua FR prioritas **M** lulus kriteria penerimaan.
-- OpenAPI tersedia dan cocok dengan implementasi.
-- Seed demo berjalan satu perintah.
-- README + wiring diagram + SOP kalibrasi tersedia.
-- Demo end-to-end < 5 menit tanpa intervensi manual di server.
-
----
-
-## 15. Milestone & Deliverable
-
-| Milestone | Estimasi | Output |
-|---|---|---|
-| M0 — Finalisasi PRD & review hardware | Minggu 1 | PRD disetujui; level shifter I2C, gain ADS, kalibrasi pH 2 titik, burn-in MQ-3 |
-| M1 — Firmware v1.1 | Minggu 1–2 | Non-blocking, WiFi/MQTT TLS, NTP, buffer offline, config sync, kalibrasi 2 titik |
-| M2 — Infrastruktur | Minggu 2 | Docker Compose lokal (Mosquitto + PostgreSQL + backend); TLS/ACL disiapkan; pindah VPS setelah akses |
-| M3 — Backend inti | Minggu 2–3 | Auth, device, config, batch, ingest, reading, OpenAPI |
-| M4 — Real-time & kontrol | Minggu 3–4 | WebSocket, command/ACK, alarm, audit |
-| M5 — Integrasi frontend | Minggu 4–5 | Kontrak final, mock/seed, perbaikan bug integrasi |
-| M6 — Pengujian & demo | Minggu 5–6 | Laporan uji, dokumentasi, skrip demo |
-
-**Ketergantungan eksternal:** akses VPS dan domain belum tersedia. M2 dimulai dengan Docker Compose lokal + Cloudflare Tunnel; migrasi ke VPS tidak memblokir M3–M6.
-
-Deliverable akhir:
-
-1. Repo backend + firmware (monorepo atau dua repo terpisah).
-2. `docker-compose.yml` + `.env.example`.
-3. OpenAPI + koleksi Bruno/Postman.
-4. Skema DB + migrasi + seed.
-5. Wiring diagram & SOP kalibrasi.
-6. Laporan pengujian & skrip demo.
-
----
-
-## 16. Risiko & Mitigasi
-
-| Risiko | Dampak | Mitigasi |
-|---|---|---|
-| MQ-3 tidak selektif & drift | Keputusan katup salah | Label "estimasi", kalibrasi R0, hysteresis, batas max open, validasi lapangan |
-| I2C 5 V (ADS1115) vs ESP32 3,3 V | Pin ESP32 rusak / komunikasi tidak stabil | Level shifter BSS138 atau VDD ADS 3,3 V; ukur SDA/SCL idle |
-| MQ-3 saturasi di `GAIN_ONE` | Estimasi alkohol salah | `GAIN_TWOTHIRDS` atau pembagi 2:1 |
-| Konstanta pH salah (3,00 vs 2,50 V) | pH bias +2,78 | Kalibrasi 2 titik + uji buffer |
-| Probe pH drift | Data pH menyesatkan | Kalibrasi 2 titik berkala, tampilkan waktu kalibrasi terakhir |
-| Internet lokasi putus | Data hilang | Buffer LittleFS 12 jam + replay + alarm buffer penuh |
-| Katup gagal tertutup/terbuka | Gas menumpuk / oksigen masuk | Fail-closed, relief valve mekanis, max open, alarm |
-| VPS mati | Monitoring berhenti | Health check, restart policy, backup harian, buffer alat |
-| VPS tidak bisa diakses | Deployment tertunda | Compose lokal + Cloudflare Tunnel; migrasi belakangan |
-| WiFi ESP32 lemah | Data bolong | Antena eksternal/posisi, buffer, indikator RSSI |
-| Scope creep | Tidak selesai | Non-tujuan §3.2, backlog eksplisit |
-| Kontrak API berubah | Frontend rework | OpenAPI versioned, mock, review bersama sebelum M5 |
-| Kredensial bocor | Akses tidak sah | Env var, `.gitignore`, rotasi, ACL |
-| Waktu tidak sync | Urutan data kacau | NTP + flag + koreksi server |
-
----
-
-## 17. Asumsi & Pertanyaan Terbuka
-
-### Asumsi
-
-1. Login tetap diperlukan meski hanya satu role.
-2. Satu device fisik; `device_id` tetap `fermenter-01`.
-3. Katup adalah solenoid normally-closed, low-trigger, dan ada relief valve mekanis.
-4. DS18B20 ditempatkan di dalam must; DHT22 di udara sekitar tangki.
-5. pH probe berada di rentang asam; modul ber-offset 2,5 V sehingga output tetap positif 0–5 V.
-6. VPS tersedia tetapi **akses dan domain belum**; rencana sementara memakai Docker Compose lokal + Cloudflare Tunnel, lalu DuckDNS + Let's Encrypt DNS-01 saat akses tersedia.
-7. Frontend memakai REST + WebSocket; tidak ada kebutuhan GraphQL.
-8. Data demo boleh sintetis untuk presentasi.
-9. ADS1115 memakai VDD 5 V; pH dan MQ-3 masuk langsung ke A2/A3.
-10. Modul pH menghasilkan 2,50 V pada pH 7.
-11. MQ-3 belum tentu sudah burn-in; pembacaan 0,016 V belum bisa dipakai sebagai kadar alkohol.
-12. Backend, broker, dan database dijalankan sebagai container; firmware tidak.
-
-### Status pertanyaan
-
-| # | Pertanyaan | Status |
-|---|---|---|
-| 1 | Tegangan/wiring MQ-3 | ✅ Terjawab: VDD ADS 5 V, direct A3; tindakan = level shifter + `GAIN_TWOTHIRDS`; burn-in pending |
-| 2 | Model/rentang modul pH | ⚠️ Sebagian: pH 7 = 2,50 V; merk/tipe belum; kompensasi suhu ditunda |
-| 3 | Nilai ambang | ✅ Pakai default §9.2 |
-| 4 | Durasi fermentasi | ✅ Pakai default retensi §9.4 |
-| 5 | Deadline | ✅ Pakai milestone 6 minggu §15 |
-| 6 | Domain & akses VPS | ⚠️ VPS ada, akses & domain belum; rencana di §7.5 |
-| 7 | Preferensi frontend | ✅ OpenAPI + seed |
-
-### Pertanyaan baru
-
-1. **Merk/tipe modul ADS1115** — apakah ada level shifter/regulator onboard?
-2. **Merk/tipe modul pH** — untuk memastikan rentang output dan offset.
-3. **Nilai RL modul MQ-3** — 10 kΩ atau 1 kΩ?
-4. **Sudah berapa lama MQ-3 burn-in?**
-
----
-
-## 18. Lampiran
-
-### 18.1 Istilah
-
-| Istilah | Arti |
-|---|---|
-| Must | Cairan/larutan kopi yang sedang difermentasi |
-| Batch | Satu sesi fermentasi dari mulai sampai selesai |
-| Hysteresis | Dua ambang berbeda (buka/tutup) untuk mencegah osilasi |
-| LWT | Last Will and Testament MQTT; pesan otomatis saat device terputus |
-| Retained | Pesan MQTT terakhir yang disimpan broker untuk subscriber baru |
-| QoS 1 | Pengiriman minimal sekali; bisa duplikat, karena itu perlu dedupe |
-| Fail-closed | Kondisi aman = katup tertutup saat error/daya hilang |
-
-### 18.2 Contoh config payload
+### 12.4 Payload config
 
 ```json
 {
@@ -975,12 +713,313 @@ Deliverable akhir:
 }
 ```
 
-Catatan: nilai `ph` di atas adalah contoh; ganti dengan hasil ukur buffer. `r0_kohm: null` berarti MQ-3 belum dikalibrasi — dashboard menampilkan status "belum terkalibrasi" dan otomasi katup berbasis alkohol dinonaktifkan (fallback purge tetap jalan) sampai R0 terisi.
+Catatan: nilai `ph` contoh; ganti dengan hasil ukur buffer. `r0_kohm: null` berarti MQ-3 belum dikalibrasi; dashboard menampilkan status "belum terkalibrasi" dan otomasi berbasis alkohol dinonaktifkan (fallback purge tetap jalan) sampai R0 terisi.
 
-### 18.3 Referensi yang perlu dilampirkan saat implementasi
+### 12.5 REST API
+
+Base: `/api`. Tanpa autentikasi.
+
+| Method | Path | Fungsi |
+|---|---|---|
+| GET | `/health` | Health check |
+| GET | `/overview` | Device + reading terbaru + config |
+| GET | `/readings` | Histori (`from`, `to`, `interval=raw\|1m\|5m`, `limit`) |
+| GET | `/config` | Config aktif |
+| PUT | `/config` | Simpan config + publish ke alat |
+| POST | `/valve` | `{ "action": "open" \| "close" \| "auto" }` |
+
+Konvensi:
+- Error: `{ "error": { "code": "...", "message": "...", "details": [...] } }`.
+- Waktu ISO-8601 UTC; frontend mengonversi ke Asia/Jakarta.
+- `GET /readings` maksimum 31 hari per request dan 1.500 titik.
+- Rate limit `POST /valve`: 1 request per 2 detik.
+- CORS hanya untuk origin frontend yang dikonfigurasi.
+- OpenAPI 3.1 disajikan di `/api/docs` (mode dev).
+
+### 12.6 WebSocket
+
+Endpoint: `/ws`. Room: satu device.
+
+| Event | Arah | Payload |
+|---|---|---|
+| `reading.created` | server → client | objek reading |
+| `device.status` | server → client | `{ device_id, status, last_seen_at }` |
+| `valve.changed` | server → client | `{ device_id, from, to, reason, at }` |
+| `config.updated` | server → client | `{ device_id, version, status }` |
+| `command.updated` | server → client | objek command |
+
+Fallback: jika WS gagal 3× reconnect, frontend polling `GET /overview` tiap 10 detik.
+
+### 12.7 Data seed
+
+- 1 device (`fermenter-01`), 1 config default, 24 jam reading sintetis (10 detik).
+- Skrip `npm run seed:demo` dan `npm run seed:reset`.
+- Endpoint mock opsional dari OpenAPI agar frontend tidak menunggu backend.
+
+---
+
+## 13. Spesifikasi Firmware
+
+### 13.1 Peta pin
+
+| Fungsi | GPIO | Catatan |
+|---|---|---|
+| DHT22 data | 15 | pull-up 10k ke 3,3 V |
+| DS18B20 data | 16 | pull-up 4,7k ke 3,3 V, probe waterproof di must |
+| Relay/katup | 17 | low-trigger, default HIGH (tertutup), pull-up eksternal |
+| I2C SDA | 21 | ke ADS1115 lewat level shifter (sisi ESP32 3,3 V) |
+| I2C SCL | 22 | ke ADS1115 lewat level shifter (sisi ESP32 3,3 V) |
+| ADS1115 VDD | — | 5 V; pull-up I2C mengikuti VDD → wajib level shifter |
+| ADS1115 gain | — | `GAIN_TWOTHIRDS` (±6,144 V) karena input MQ-3 bisa mendekati 5 V |
+| ADS1115 A0/A1 | — | diagnostik opsional |
+| ADS1115 A2 | — | pH, langsung, 2,5–3,1 V |
+| ADS1115 A3 | — | MQ-3, langsung, 0–5 V |
+
+### 13.2 Arsitektur firmware
+
+- **Non-blocking scheduler** berbasis `millis()`: sampling 2 s, publish 10 s, heartbeat 30 s, cek config/command, evaluasi katup 1 s.
+- Tidak ada `delay()` > 20 ms di loop utama.
+- DS18B20 non-blocking (`setWaitForConversion(false)`).
+- Parser serial non-blocking (bukan `readStringUntil`).
+- Watchdog 30 detik.
+- Re-init ADS1115/I2C bila bus error; reconnect WiFi/MQTT dengan backoff.
+- `seq` disimpan di NVS agar tetap naik setelah reboot.
+
+### 13.3 State machine koneksi
+
+`BOOT → WIFI_CONNECTING → TIME_SYNC → MQTT_CONNECTING → ONLINE → (DEGRADED saat buffer terisi) → WIFI_CONNECTING/MQTT_CONNECTING` bila putus.
+
+LED onboard: cepat = connecting, lambat = online, mati = error kritis.
+
+### 13.4 Buffer RAM
+
+- Ring buffer 360 record (1 jam @10 detik).
+- Setiap record: `msg_id`, `recorded_at`, payload ringkas.
+- Replay oldest-first, maksimum 5 pesan/detik, `buffered=true`.
+- Jika penuh: drop oldest, increment `dropped_records`.
+- Hilang saat reboot.
+
+### 13.5 Config & kalibrasi
+
+- Config disimpan di NVS; diperbarui dari topik `config` retained.
+- Firmware memvalidasi config (rentang, `close < open`); invalid → ACK `rejected`.
+- Kalibrasi pH 2 titik dan R0 MQ-3 diisi dari panel pengaturan.
+- Tegangan live dikirim di telemetry (`ph_v`, `mq3_v`) agar panel bisa menampilkan saat kalibrasi.
+
+### 13.6 Logika katup
+
+- Default `AUTO`; fail-closed saat boot/power loss.
+- Hysteresis + konfirmasi sampel + `max_open_s` + `min_closed_s`.
+- Sensor invalid → tutup + fallback purge.
+- Perintah manual idempoten berdasarkan `command_id`.
+- Setiap transisi publish `event` + update `valve` di telemetry.
+
+### 13.7 Keamanan firmware
+
+- Kredensial WiFi & MQTT di NVS/`config.h` yang tidak di-commit; sediakan `config.h.example`.
+- MQTT TLS dengan CA root; verifikasi hostname.
+- Jangan log password/token.
+- Provisioning: WiFiManager captive portal atau Serial.
+
+### 13.8 Perbaikan terhadap kode saat ini
+
+| # | Temuan | Dampak | Rekomendasi |
+|---|---|---|---|
+| 1 | `delay(5)` × 10 saat baca ADS1115 | memblokir loop ~50 ms | scheduler non-blocking |
+| 2 | `requestTemperatures()` blocking ~750 ms | MQTT/loop tersendat | async + `setWaitForConversion(false)` |
+| 3 | `Serial.readStringUntil()` | bisa memblokir | parser baris non-blocking |
+| 4 | Belum ada WiFi/MQTT | data tidak masuk backend | WiFiManager + MQTT + reconnect |
+| 5 | Belum ada NTP | timestamp tidak valid | NTP + flag `time_synced` |
+| 6 | Belum ada buffer | data hilang saat putus | RAM ring buffer 1 jam |
+| 7 | `TEGANGAN_PH7 = 3.00` padahal 2,50 V | pH bias +2,78 | kalibrasi 2 titik |
+| 8 | `R0_MQ3 = 10.0` placeholder | alkohol tidak akurat | burn-in + kalibrasi R0 |
+| 9 | ADS1115 VDD 5 V + I2C ESP32 3,3 V | pin ESP32 berisiko | level shifter atau VDD 3,3 V |
+| 10 | MQ-3 direct + `GAIN_ONE` | saturasi >4,096 V | `GAIN_TWOTHIRDS` atau divider |
+| 11 | Tidak ada validasi/median filter | noise | median 5 sampel |
+| 12 | Tidak ada watchdog | firmware hang | task watchdog |
+| 13 | Belum ada `msg_id` | duplikat | `msg_id` + dedupe |
+| 14 | Belum ada indikator koneksi | sulit debug | LED + event `boot`/`error` |
+
+### 13.9 Catatan hardware
+
+- **ADS1115 VDD 5 V** → level logika I2C 5 V. ESP32 tidak 5 V tolerant. Wajib level shifter BSS138 atau pindahkan VDD ADS ke 3,3 V.
+- **pH** → 2,50 V @ pH 7; output 2,5–3,1 V di rentang fermentasi. Aman di A2 dengan VDD 5 V.
+- **MQ-3** → output bisa mendekati 5 V; gunakan `GAIN_TWOTHIRDS`. Pembacaan 0,016 V mengindikasikan sensor belum burn-in/heater/AOUT.
+- **Katup** → solenoid normally-closed, flyback diode, relief valve mekanis.
+
+---
+
+## 14. Kebutuhan Non-Fungsional
+
+| Kategori | Kebutuhan |
+|---|---|
+| Performa | Ingest 1 msg/10 s; API p95 < 300 ms; WS latency < 1 s; dashboard awal < 2 s |
+| Skalabilitas | Siap untuk 20 device tanpa perubahan skema (MVP 1 device) |
+| Keandalan | Reconnect otomatis; buffer 1 jam; dedupe idempoten |
+| Ketersediaan | Target 99% / bulan (best effort) |
+| Keamanan | TLS MQTT & HTTPS; CORS; rate limit; secret via env; **tanpa login** → wajib LAN/reverse proxy Basic Auth bila publik |
+| Privasi | Hanya data operasional; tidak ada PII |
+| Maintainability | TypeScript strict; ESLint/Prettier; unit test; migrasi Prisma; Docker Compose |
+| Observability | Log terstruktur (pino); `/api/health`; metrik invalid payload & buffer replay |
+| Biaya | VPS ≤ Rp 150.000/bulan; open source |
+| Kompatibilitas | Chrome/Edge/Firefox terbaru; responsif minimal tablet |
+| Waktu | Penyimpanan UTC; tampilan Asia/Jakarta; NTP di alat |
+| Retensi | 30 hari reading; backup harian DB |
+| Deployment | Docker Compose; VPS ≥ 2 GB; firmware tidak di-container |
+| Keselamatan hardware | Level shifter I2C; input analog ≤ VDD+0,3 V; katup fail-closed |
+
+---
+
+## 15. Rencana Pengujian & Kriteria Penerimaan
+
+### 15.1 Unit test
+
+- Konversi pH 2 titik & MQ-3 (termasuk input invalid).
+- State machine katup: hysteresis, konfirmasi sampel, max open, cooldown, fallback purge.
+- Validasi config (menolak `close >= open`, rentang tidak wajar).
+- Dedupe `(device_id, msg_id)`.
+- Downsampling query.
+
+### 15.2 Integration test
+
+- MQTT publish → ingest → DB → WS event.
+- Replay buffer: 100 pesan out-of-order & duplikat → tepat 100 baris unik.
+- Config update → publish retained → ACK → config aktif berubah.
+- Command manual → ACK → status benar; tanpa ACK → timeout.
+- Device offline (LWT) → badge offline.
+
+### 15.3 Uji perangkat keras
+
+| Uji | Prosedur | Kriteria |
+|---|---|---|
+| pH | Buffer 4,01 & 6,86 | error ≤ ±0,1 pH setelah kalibrasi |
+| pH titik nol | Buffer pH 7 | 2,50 V ±0,1 V di A2 |
+| I2C level | Ukur SDA/SCL idle di sisi ESP32 | ≤3,3 V; komunikasi stabil |
+| ADS1115 gain | Masukkan referensi 2,5 V ke A2 | error ≤ ±5 mV |
+| DS18B20 | Bandingkan termometer | error ≤ ±0,5 °C |
+| DHT22 | Bandingkan hygrometer | suhu ±0,5 °C, RH ±5% |
+| MQ-3 burn-in | Heater 5 V, 24–48 jam | arus ±150 mA; AOUT stabil |
+| MQ-3 | Udara bersih + paparan alkohol | tren naik/turun konsisten; absolut = estimasi |
+| Katup | Siklus buka/tutup 100× | tidak macet, tidak osilasi |
+| Power loss | Cabut daya saat katup terbuka | katup tertutup, alat boot normal |
+
+### 15.4 Uji ketahanan
+
+- Internet mati 30 menit dan 1 jam.
+- Broker restart; VPS reboot.
+- Sensor dicabut satu per satu.
+- WebSocket putus saat dashboard terbuka.
+- 5 klien dashboard bersamaan.
+
+### 15.5 Definition of Done
+
+- Semua FR prioritas **M** lulus kriteria penerimaan.
+- OpenAPI cocok dengan implementasi.
+- Seed demo berjalan satu perintah.
+- README + wiring diagram + SOP kalibrasi tersedia.
+- Demo end-to-end < 3 menit.
+
+---
+
+## 16. Milestone & Deliverable
+
+| Milestone | Estimasi | Output |
+|---|---|---|
+| M1 — Firmware v1.1 | Minggu 1 | Non-blocking, WiFi/MQTT/NTP, buffer RAM, valve logic, config NVS |
+| M2 — Backend & DB | Minggu 2 | Docker Compose, schema, migrasi, ingest MQTT, REST overview/readings |
+| M3 — Real-time & kontrol | Minggu 3 | WebSocket, command/ACK, panel pengaturan, config sync |
+| M4 — Integrasi & demo | Minggu 4 | Integrasi frontend, uji offline/valve, dokumentasi, skrip demo |
+
+Deliverable akhir:
+
+1. Repo backend + firmware.
+2. `docker-compose.yml` + `.env.example`.
+3. OpenAPI + koleksi Bruno/Postman.
+4. Skema DB + migrasi + seed.
+5. Wiring diagram & SOP kalibrasi.
+6. Laporan pengujian & skrip demo.
+
+---
+
+## 17. Risiko & Mitigasi
+
+| Risiko | Dampak | Mitigasi |
+|---|---|---|
+| Tanpa login | Siapa pun bisa kontrol katup/ubah ambang | LAN atau Basic Auth di reverse proxy; jangan ekspos port backend langsung |
+| Buffer RAM hilang saat reboot | Data offline hilang | Tampilkan badge buffer; reboot minim; upgrade LittleFS di backlog |
+| Tanpa alarm | Kondisi abnormal terlewat | Badge status mencolok; user memantau dashboard |
+| MQ-3 tidak selektif & drift | Keputusan katup salah | Label estimasi, kalibrasi R0, hysteresis, max open |
+| I2C 5 V vs ESP32 3,3 V | Pin ESP32 rusak | Level shifter BSS138 atau VDD ADS 3,3 V |
+| MQ-3 saturasi `GAIN_ONE` | Estimasi alkohol salah | `GAIN_TWOTHIRDS` atau pembagi 2:1 |
+| Konstanta pH salah | pH bias +2,78 | Kalibrasi 2 titik + uji buffer |
+| Katup gagal tertutup/terbuka | Gas menumpuk/oksigen masuk | Fail-closed, relief valve, max open |
+| VPS tidak bisa diakses | Deployment tertunda | Compose lokal + Cloudflare Tunnel |
+| WiFi ESP32 lemah | Data bolong | Posisi/antena, buffer, badge RSSI |
+| Scope creep | Tidak selesai | Non-tujuan §3.2 |
+
+---
+
+## 18. Asumsi & Pertanyaan Terbuka
+
+### Asumsi
+
+1. Satu device fisik; `device_id` tetap `fermenter-01`.
+2. Tanpa login; dashboard dijalankan di LAN atau di belakang reverse proxy Basic Auth.
+3. Katup solenoid normally-closed, low-trigger, ada relief valve mekanis.
+4. DS18B20 di dalam must; DHT22 di udara sekitar tangki.
+5. Modul pH menghasilkan 2,50 V pada pH 7; output 0–5 V.
+6. ADS1115 VDD 5 V; pH & MQ-3 langsung ke A2/A3; level shifter akan ditambahkan; gain `GAIN_TWOTHIRDS`.
+7. MQ-3 belum tentu sudah burn-in; 0,016 V belum bisa dipakai sebagai kadar alkohol.
+8. VPS tersedia tetapi akses & domain belum; development lokal dulu.
+9. Backend, broker, DB di-container; firmware tidak.
+10. Data demo boleh sintetis.
+
+### Status pertanyaan
+
+| # | Pertanyaan | Status |
+|---|---|---|
+| 1 | Login | ✅ Tanpa login |
+| 2 | Monitoring | ✅ Real-time + grafik 1j/6j/24j |
+| 3 | Kalibrasi & ambang | ✅ Panel pengaturan dashboard |
+| 4 | Offline | ✅ Buffer RAM 1 jam |
+| 5 | Alarm | ✅ Badge status saja |
+| 6 | Ekspor | ✅ Dihapus |
+| 7 | Batch | ✅ Dihapus |
+
+### Pertanyaan baru
+
+1. **Merk/tipe modul ADS1115** — apakah ada level shifter/regulator onboard?
+2. **Merk/tipe modul pH** — untuk memastikan rentang output dan offset.
+3. **Nilai RL modul MQ-3** — 10 kΩ atau 1 kΩ?
+4. **Sudah berapa lama MQ-3 burn-in?**
+5. **Nilai ambang** — pakai default §10.2 atau ada acuan dosen/literatur?
+6. **Deadline** — asumsi 4 minggu; sesuaikan bila berbeda.
+7. **Akses VPS & domain** — kapan tersedia?
+8. **Basic Auth reverse proxy** — perlu dipasang untuk demo publik?
+
+---
+
+## 19. Lampiran
+
+### 19.1 Istilah
+
+| Istilah | Arti |
+|---|---|
+| Must | Cairan/larutan kopi yang sedang difermentasi |
+| Hysteresis | Dua ambang berbeda (buka/tutup) untuk mencegah osilasi |
+| LWT | Last Will and Testament MQTT; pesan otomatis saat device terputus |
+| Retained | Pesan MQTT terakhir yang disimpan broker untuk subscriber baru |
+| QoS 1 | Pengiriman minimal sekali; bisa duplikat, karena itu perlu dedupe |
+| Fail-closed | Kondisi aman = katup tertutup saat error/daya hilang |
+
+### 19.2 Contoh payload telemetry
+
+Lihat §12.2.
+
+### 19.3 Referensi yang perlu dilampirkan
 
 - Datasheet ADS1115, MQ-3, DHT22, DS18B20.
-- Datasheet modul probe pH yang dipakai.
+- Datasheet modul probe pH.
 - Diagram wiring final (Fritzing/diagram blok).
 - SOP kalibrasi pH & MQ-3.
-- Dokumen kontrak API (OpenAPI) versi final.
+- Dokumen OpenAPI versi final.
