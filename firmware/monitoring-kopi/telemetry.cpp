@@ -17,8 +17,10 @@ constexpr const char* NVS_NAMESPACE = "kopi-seq";
 constexpr const char* NVS_KEY_SEQ = "seq";
 
 // Flush seq per blok, bukan per publish: NVS flash cepat aus bila ditulis tiap
-// 10 detik (8640 tulis/hari). Blok 32 => maks ~270 tulis/hari.
-constexpr uint32_t SEQ_RESERVE_BLOCK = 32;
+// 10 detik (8640 tulis/hari), DAN setiap tulis flash mematikan cache instruksi
+// di kedua core sehingga loop bisa tertahan ~20 ms. Blok besar membuat tulis
+// terjadi sangat jarang (sekali ~85 menit pada 10 s/pesan).
+constexpr uint32_t SEQ_RESERVE_BLOCK = 512;
 
 Preferences g_prefs;
 bool g_nvsReady = false;

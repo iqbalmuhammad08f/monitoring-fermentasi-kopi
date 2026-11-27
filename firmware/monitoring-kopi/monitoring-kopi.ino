@@ -330,7 +330,13 @@ void loop() {
     // bukan perilaku loop. Jangan dihitung agar metrik AC M1.1 bermakna.
     g_loopFirstIteration = false;
   } else {
-    if (gapUs > g_loopMaxGapUs) g_loopMaxGapUs = gapUs;
+    if (gapUs > g_loopMaxGapUs) {
+      g_loopMaxGapUs = gapUs;
+      if (gapUs > 20000) {
+        Serial.printf("[LOOP] gap %.2f ms pada uptime %lu ms\n",
+                      gapUs / 1000.0f, (unsigned long)(g_nowMs));
+      }
+    }
     if (gapUs > 20000) g_gapOver20ms++;
   }
   g_loopIterations++;

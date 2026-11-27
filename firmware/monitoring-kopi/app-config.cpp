@@ -373,6 +373,13 @@ ConfigApplyResult configApplyJson(const char* json, size_t len, char* errOut,
     snprintf(errOut, errOutLen, "fallback_purge.duration_s harus 1..interval_s");
     return CONFIG_REJECTED;
   }
+  if (v.fallbackPurgeDurationS > v.maxOpenS) {
+    // Katup tidak boleh terbuka > max_open_s (AC M1.5). Konfigurasi yang
+    // meminta purge lebih lama akan dipotong diam-diam, jadi tolak di sini.
+    snprintf(errOut, errOutLen,
+             "fallback_purge.duration_s tidak boleh melebihi max_open_s");
+    return CONFIG_REJECTED;
+  }
   if (next.publishIntervalS < 2 || next.publishIntervalS > 3600) {
     snprintf(errOut, errOutLen, "publish_interval_s harus 2..3600");
     return CONFIG_REJECTED;

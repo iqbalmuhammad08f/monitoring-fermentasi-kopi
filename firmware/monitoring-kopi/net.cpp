@@ -84,6 +84,9 @@ const char* topicFor(uint8_t id) {
 
 void setState(NetState next) {
   if (g_state == next) return;
+  Serial.printf("[NET] state %s -> %s (mqtt conn=%d sub=%d)\n",
+                netStateName(g_state), netStateName(next),
+                (int)g_mqtt.connected(), (int)g_mqttSubscribed);
   g_state = next;
 }
 
@@ -388,9 +391,11 @@ void networkTask(void* arg) {
       }
       if (g_ntpRequested && !telemetryTimeSynced() && timeLooksValid()) {
         telemetryMarkTimeSynced(true);
-        setState(NET_MQTT_CONNECTING);
-        Serial.printf("[NTP] waktu tersinkron: %s\n",
-                      "epoch valid");
+        // Jangan turunkan state bila MQTT sudah online: urutan subscribe bisa
+        // mendahului NTP, dan menimpa ONLINE dengan MQTT_CONNECTING membuat
+        // loop (pembaca netState()) melaporkan status yang salah.
+        if (!g_online) setState(NET_MQTT_CONNECTING);
+        Serial.println(F("[NTP] waktu tersinkron: epoch valid"));
       } else if (g_ntpRequested && !telemetryTimeSynced() &&
                  (int32_t)(nowMs - g_ntpNextAttemptMs) >= 0) {
         requestNtp();

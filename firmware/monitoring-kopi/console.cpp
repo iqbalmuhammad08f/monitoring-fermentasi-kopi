@@ -21,6 +21,17 @@ constexpr uint8_t LINE_BUF_MAX = 96;
 char g_line[LINE_BUF_MAX];
 uint8_t g_lineLen = 0;
 
+// "null" untuk NaN, selain itu angka dengan desimal tetap.
+void formatFloat(char* out, size_t len, float value, uint8_t decimals) {
+  if (isnan(value)) {
+    snprintf(out, len, "null");
+    return;
+  }
+  snprintf(out, len, "%.*f", (int)decimals, (double)value);
+}
+
+char buf12[12];
+
 void printStatus() {
   const RuntimeConfig cfg = configSnapshot();
   const SensorSnapshot s = sensorsSnapshot();
@@ -35,19 +46,28 @@ void printStatus() {
                 s.adsPresent ? "OK" : "GAGAL",
                 s.dsPresent ? "OK" : "GAGAL",
                 (s.okMask & OK_DHT22) ? "OK" : "GAGAL", s.dhtFailStreak);
-  Serial.printf("must %s | udara %s C | RH %s %%\n",
-                isnan(s.mustC) ? "null" : String(s.mustC, 2).c_str(),
-                isnan(s.airC) ? "null" : String(s.airC, 2).c_str(),
-                isnan(s.humidityPct) ? "null" : String(s.humidityPct, 1).c_str());
+  // Format manual ke buffer tetap: tidak ada String dinamis (CONVENTIONS §5).
+  char mustText[12], airText[12], rhText[12], phText[12], etohText[12];
   char phVText[12], mq3VText[12];
-  if (isnan(s.phV)) snprintf(phVText, sizeof(phVText), "null");
-  else snprintf(phVText, sizeof(phVText), "%.4f", s.phV);
-  if (isnan(s.mq3V)) snprintf(mq3VText, sizeof(mq3VText), "null");
-  else snprintf(mq3VText, sizeof(mq3VText), "%.4f", s.mq3V);
+  formatFloat(buf12, sizeof(buf12), s.mustC, 2);
+  snprintf(mustText, sizeof(mustText), "%s", buf12);
+  formatFloat(buf12, sizeof(buf12), s.airC, 2);
+  snprintf(airText, sizeof(airText), "%s", buf12);
+  formatFloat(buf12, sizeof(buf12), s.humidityPct, 1);
+  snprintf(rhText, sizeof(rhText), "%s", buf12);
+  formatFloat(buf12, sizeof(buf12), s.ph, 2);
+  snprintf(phText, sizeof(phText), "%s", buf12);
+  formatFloat(buf12, sizeof(buf12), s.ethanolMgL, 2);
+  snprintf(etohText, sizeof(etohText), "%s", buf12);
+  formatFloat(buf12, sizeof(buf12), s.phV, 4);
+  snprintf(phVText, sizeof(phVText), "%s", buf12);
+  formatFloat(buf12, sizeof(buf12), s.mq3V, 4);
+  snprintf(mq3VText, sizeof(mq3VText), "%s", buf12);
+
+  Serial.printf("must %s | udara %s C | RH %s %%\n", mustText, airText, rhText);
   Serial.printf("ph_v %s V | pH %s | mq3_v %s V | etOH %s mg/L\n", phVText,
-                isnan(s.ph) ? "null (belum terkalibrasi)" : String(s.ph, 2).c_str(),
-                mq3VText,
-                isnan(s.ethanolMgL) ? "null (r0 null)" : String(s.ethanolMgL, 2).c_str());
+                isnan(s.ph) ? "null" : phText, mq3VText,
+                isnan(s.ethanolMgL) ? "null" : etohText);
   Serial.printf("katup %s | mode %s | buffer %u | dropped %lu | cfg v%lu\n",
                 valveStateText(v.state), valveModeName(v.mode),
                 g_buffer.pending(), (unsigned long)g_buffer.dropped(),

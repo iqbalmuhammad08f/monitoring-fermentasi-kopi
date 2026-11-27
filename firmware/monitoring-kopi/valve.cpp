@@ -381,8 +381,12 @@ void valveTick(uint32_t nowMs, const TelemetryRecord* measurement,
       emitTransition(nowMs, VALVE_STATE_OPEN, REASON_FALLBACK_PURGE_START, NAN);
     }
   } else {
-    const uint32_t durationMs =
-        (uint32_t)cfg.valve.fallbackPurgeDurationS * 1000UL;
+    // Jangan pernah melebihi max_open_s, bahkan untuk config lama di NVS.
+    const uint16_t purgeDurS =
+        cfg.valve.fallbackPurgeDurationS < cfg.valve.maxOpenS
+            ? cfg.valve.fallbackPurgeDurationS
+            : cfg.valve.maxOpenS;
+    const uint32_t durationMs = (uint32_t)purgeDurS * 1000UL;
     if ((uint32_t)(nowMs - g_purgeStartedMs) >= durationMs) {
       g_purgeActive = false;
       g_lastPurgeMs = nowMs;
