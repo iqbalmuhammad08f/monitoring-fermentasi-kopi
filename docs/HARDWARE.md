@@ -361,6 +361,27 @@ mode **AUTO**, dan `STATUS` menunjukkan `etOH ≈ 0,4 mg/L`.
 **Yang dicatat:** waktu naik/turun `mq3_v`, nilai puncak, waktu tiap transisi,
 dan apakah ada osilasi (target ≤ 2 transisi/menit).
 
+**Hasil uji 28 Nov 2026 (unit ini) — LULUS:**
+
+| Fase | `mq3_v` | `ethanol_mg_l` | Keputusan |
+|---|---|---|---|
+| baseline (udara bersih) | 0,234 V | 0,34 | closed |
+| uap didekatkan | **0,815 V** | 2,46 | closed (konfirmasi 1) |
+| masih uap | 0,708 V | 1,94 | closed (konfirmasi 3) |
+| **transisi 16:17:15** | 0,519 V | 1,17 | **open** `above_open_threshold` |
+| uap dijauhkan | 0,297 V | 0,49 | open |
+| **transisi 16:17:55** | 0,288 V | 0,47 | **closed** `below_close_threshold` |
+
+Durasi terbuka **40 detik**, ditutup oleh ambang (bukan `max_open_s`), hanya
+**2 transisi** — memenuhi AC "tidak ada osilasi > 2×/menit".
+
+Puncak 0,815 V adalah **3,5× baseline**: sensitivitas MQ-3 pada unit ini jauh
+lebih baik dari yang diduga saat nilainya 0,024 V. Kegagalan awal murni
+**konektor longgar**, bukan sensor lemah.
+
+**Kalibrasi ulang R0:** bila `Vout` udara bersih bergeser > 20% dari 0,259 V,
+hitung ulang `R0` dan kirim ulang lewat config MQTT (jangan hardcode).
+
 **Bahaya:** jauhkan dari api; alkohol mudah terbakar. Lakukan di ruang
 berventilasi. Jangan meneteskan alkohol ke solenoid/relay.
 

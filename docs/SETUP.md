@@ -341,7 +341,38 @@ Hasil yang diharapkan: telemetry tiap 10 s sesuai PRD §12.2, `heartbeat` tiap
 30 s di topik `event`, `msg_id` naik terus setelah reboot, dan buffer diputar
 `oldest-first` dengan `buffered=true` setelah broker/WiFi kembali.
 
-### 5.7 Izin port serial
+### 5.7 Uji uap alkohol (M1.5)
+
+Prosedur lengkap ada di [`docs/HARDWARE.md`](HARDWARE.md) §7.5. Target tegangan
+untuk R0 = 183,1 kΩ: sinyal naik di **0,338 V**, katup **buka di 0,470 V**.
+
+```bash
+# Jendela A: log + nilai mq3_v live
+podman exec -it kopi-mosquitto mosquitto_sub -h 127.0.0.1 \
+  -t 'kopi/v1/#' -F '%I %t %p' | tee /tmp/uji_alkohol.log
+
+# Jendela B: serial (jangan buka bersamaan dengan Serial Monitor Arduino IDE)
+python3 tools/serial-monitor.py 300
+```
+
+Ketik `SIM OFF` dulu di serial agar injeksi simulasi tidak aktif, lalu
+`STATUS` untuk memastikan `etOH ≈ 0,4 mg/L`. **Jauhkan alkohol ±20 detik
+setelah katup terbuka** supaya yang terekam `below_close_threshold`, bukan
+`max_open_reached`.
+
+### 5.8 Membaca health telemetry
+
+| Field | Arti |
+|---|---|
+| `buffer_pending` | Record yang belum terkonfirmasi (sama di telemetry & heartbeat) |
+| `dropped_records` | Record dibuang karena buffer penuh (maks 360) |
+| `publish_failures` | `publish()` gagal total (koneksi sudah mati) |
+| `delivery_retries` | Record dikirim ulang karena koneksi putus sebelum konfirmasi |
+
+QoS 0 tidak menjamin data sampai. `delivery_retries` > 0 berarti mitigasi pop
+tertunda bekerja; `dropped_records` > 0 berarti buffer benar-benar penuh.
+
+### 5.9 Izin port serial
 
 ```bash
 sudo usermod -aG dialout "$USER"
@@ -350,7 +381,7 @@ sudo usermod -aG dialout "$USER"
 
 Cek grup: `groups`.
 
-### 5.8 Board di Arduino IDE
+### 5.10 Board di Arduino IDE
 
 - Board: **ESP32 Dev Module** (`esp32:esp32:esp32`)
 - Upload speed: 921600 (turunkan ke 115200 bila gagal)

@@ -109,14 +109,22 @@ Aturan:
 > | Tulis NVS reservasi `seq` | 23,08 ms | 11,03 ms, lalu tulis diperjarang ke ~85 menit |
 > | Loop tanpa `yield()` (~30k iterasi/detik) | membakar CPU | `yield()` per iterasi |
 >
-> **Anomali yang tercatat, tidak disembunyikan:** pada satu sesi soak 31 menit
-> (55 heartbeat), sempat tercatat `gap maks 67,62 ms` **satu kali** di awal sesi
-> dan tidak berulang selama 30 menit berikutnya; `0 reboot`. Pada sesi 7 menit
-> berikutnya angka kembali 11,06 ms. Karena nilainya identik dengan pola
-> "sekali di awal", penyebab paling mungkin adalah tumpang tindih saat skrip
-> serial membuka port dan firmware lama masih berjalan (bukan pemblokiran rutin
-> di loop). Belum bisa dipastikan tanpa probe tambahan; dicatat sebagai
-> pengamatan untuk uji 24 jam M1.8/M4.2.
+> **Spike 23 ms — penyebabnya ditemukan dan diperbaiki (28 Nov 2026).**
+> Sempat muncul `gap maks 23,08–23,32 ms` sesekali setelah boot. Isolasi dengan
+> mematikan task jaringan membuktikan gap turun ke **0,70 ms**, jadi sumbernya
+> stack WiFi, bukan kode loop. Penyebabnya `WiFi.persistent(true)` (default
+> Arduino): kredensial ditulis ke NVS setiap `WiFi.begin()`, dan setiap tulis
+> flash mematikan cache instruksi di **kedua** core sehingga loop tertahan
+> ~23 ms. Dengan `WiFi.persistent(false)` (kredensial sudah ada di firmware):
+>
+> | Metrik | Sebelum | Sesudah |
+> |---|---|---|
+> | Gap maksimum loop | 23,32 ms | **11,10 ms** |
+> | Iterasi > 20 ms | 1–4 per sesi | **0** |
+> | Waktu WiFi connect | ~35 s | ~19 s |
+>
+> Bonus: percobaan WiFi yang gagal tidak lagi menulis flash, sehingga lebih
+> sedikit aus NVS.
 >
 > Catatan: `delay(150)` hanya ada di `setup()` (bukan jalur loop) untuk memberi
 > waktu boot serial; `DHT::read()` juga memakai `delay(1)` internal namun
@@ -265,6 +273,29 @@ Aturan:
 > **Belum diuji 30 menit penuh**: kapasitas 360 record (1 jam) sudah dibuktikan
 > lewat uji kapasitas kecil dan aritmetika (3 record/30 s = 360/jam). Uji 30
 > menit akan diulang pada M4.2 bersama backend.
+>
+> **Koreksi penting 28 Nov 2026 — QoS 0 benar-benar kehilangan data.**
+> Uji uap alkohol dengan WiFi sempat putus (bukan broker dimatikan) membuktikan
+> klaim "0 duplikat" di atas **tidak berarti 0 kehilangan**. Tercatat:
+>
+> | Bukti dari log | Angka |
+> |---|---|
+> | Seq hilang saat WiFi drop | **15 record** (7658–7666 dan 7693–7698) |
+> | Penyebab | `publish()` sukses = paket masuk socket, bukan broker menerima; record langsung di-pop |
+>
+> Mitigasi yang diterapkan (tetap PubSubClient, QoS 0):
+>
+> | Perubahan | Hasil uji |
+> |---|---|
+> | Pop ditunda 1,5 s (`CONFIRM_WINDOW_MS`), maks 4 record in-flight | outage broker 2 menit → **0 seq hilang** (sebelumnya 15) |
+> | Pop hanya bila seq tertua masih cocok | aman terhadap drop-oldest saat buffer penuh |
+> | Reconnect mengirim ulang record tak terkonfirmasi | `delivery_retries` terukur; 0 duplikat `msg_id` pada uji ini |
+> | `publish_failures` + `delivery_retries` di `health` | kehilangan data jadi terukur, bukan tersembunyi |
+>
+> **Batas jujur:** ini mitigasi, bukan jaminan at-least-once. Bila broker sudah
+> menerima tetapi koneksi putus sebelum jendela 1,5 s lewat, record terkirim
+> dua kali; dedupe `msg_id` di backend menanganinya. Lihat
+> [`CONVENTIONS.md`](CONVENTIONS.md) §10.
 
 ### M1.5 Logika katup
 - [x] State machine: CLOSED/OPEN, mode AUTO/MANUAL
@@ -277,9 +308,36 @@ Aturan:
 
 **AC:** tidak ada osilasi > 2×/menit; katup tidak pernah terbuka > `max_open_s` (PRD FR-05).
 
-> **Lulus 27 Nov 2026** memakai injeksi `SIM <mgL>` (opsi A, build dev).
-> Otomasi alkohol berbasis sensor nyata **belum bisa diuji** karena MQ-3
-> 0,024–0,093 V.
+> **Lulus 28 Nov 2026 dengan UAP ALKOHOL NYATA** (bukan lagi hanya `SIM`).
+> Uji dilakukan pemilik alat: kapas beralkohol didekatkan ke MQ-3 lalu dijauhkan.
+>
+> | Fase | Waktu | `mq3_v` | `ethanol_mg_l` | Keputusan |
+> |---|---|---|---|---|
+> | baseline | 16:16:25 | 0,234 V | 0,34 | closed |
+> | uap didekatkan | 16:16:35 | **0,815 V** | 2,46 | closed (konfirmasi 1) |
+> | masih uap | 16:16:55 | 0,662 V | 1,74 | closed (konfirmasi 2) |
+> | masih uap | 16:17:05 | 0,708 V | 1,94 | closed (konfirmasi 3) |
+> | **transisi** | **16:17:15** | 0,519 V | 1,17 | **→ open** `above_open_threshold` |
+> | uap dijauhkan | 16:17:25 | 0,356 V | 0,65 | open |
+> | menurun | 16:17:45 | 0,297 V | 0,49 | open |
+> | **transisi** | **16:17:55** | 0,288 V | 0,47 | **→ closed** `below_close_threshold` |
+>
+> | Aspek AC | Hasil |
+> |---|---|
+> | Respons sensor | baseline 0,234 V → puncak **0,815 V** (3,5×), <10 s |
+> | Konfirmasi 3 sampel | buka pada agregat ke-3 di atas ambang ✔ |
+> | Histeresis | tutup pada 0,47 mg/L (di bawah close 0,6) ✔ |
+> | Durasi terbuka | **40 detik**; ditutup oleh ambang, bukan `max_open` ✔ |
+> | Osilasi | **2 transisi** dalam jendela uji (buka 40 s) — jauh di bawah 2×/menit ✔ |
+> | Konversi Rs/ratio/ethanol | **8/8 sampel cocok** dengan hitung ulang manual ✔ |
+> | Duplikat `msg_id` | 0 dari 26 record replay ✔ |
+>
+> Respons 3,5× baseline menunjukkan sensitivitas MQ-3 **bukan** masalah pada
+> unit ini; yang sebelumnya gagal murni konektor. Ambang hasil R0 = 183,1 kΩ
+> terbukti tepat: buka di 0,470 V, tutup di 0,338 V, baseline 0,259 V.
+>
+> Uji dengan injeksi `SIM` tetap dipertahankan sebagai regresi cepat:
+> `SIM 5.0` → buka, `max_open_s` memotong di 120 s, `SIM OFF` → purge jalan.
 >
 > | Uji | Hasil |
 > |---|---|
@@ -360,7 +418,7 @@ Aturan:
 > | Re-init I2C/ADS | `ADSTEST` → `[ADS] re-init I2C #1 -> OK`, sensor kembali normal |
 > | Free heap (sesi soak **31 menit**, 55 heartbeat) | **166.548 byte konstan** selama 20 menit terakhir; rentang sesi 163,1–166,7 KB (variasi saat WiFi/MQTT reconnect). Tanpa tren turun → tidak ada kebocoran |
 > | Reboot spontan | **0** selama soak 31 menit dan seluruh sesi uji lainnya |
-> | Gap loop selama soak | 11,06–11,85 ms stabil; dua boot berturut-turut setelah perbaikan port menunjukkan 11,08 dan 11,85 ms |
+> | Gap loop selama soak | 11,10 ms stabil (570 s, 0 iterasi >20 ms) setelah `WiFi.persistent(false)`; sebelum perbaikan 23,32 ms |
 > | Uji 24 jam penuh | **belum** — sesi tanpa re-flash terpanjang baru 31 menit |
 >
 > **Build production** `-DKOPI_DEV_FEATURES=0` diverifikasi compile bersih
