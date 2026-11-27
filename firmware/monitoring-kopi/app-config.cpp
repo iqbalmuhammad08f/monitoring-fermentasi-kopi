@@ -226,6 +226,11 @@ void jsonToConfig(JsonDocument& doc, RuntimeConfig* out) {
   readValve(doc["valve"], &out->valve);
 }
 
+// Ditulis oleh task jaringan; CAL lokal berjalan di loop dan tidak boleh
+// menulis flash (bisa memblokir ~20 ms).
+volatile bool g_savePending = false;
+RuntimeConfig g_pendingConfig;
+
 bool saveToNvs(const RuntimeConfig& cfg) {
   if (!g_nvsReady) return false;
   JsonDocument doc;
@@ -289,6 +294,12 @@ RuntimeConfig configSnapshot() {
   copy = g_config;
   portEXIT_CRITICAL(&g_configMux);
   return copy;
+}
+
+void configFlushPending() {
+  if (!g_savePending) return;
+  g_savePending = false;
+  saveToNvs(g_pendingConfig);
 }
 
 const char* configDefaultJson() {
@@ -409,7 +420,8 @@ ConfigApplyResult configApplyJson(const char* json, size_t len, char* errOut,
   g_config = next;
   portEXIT_CRITICAL(&g_configMux);
 
-  saveToNvs(next);
+  g_pendingConfig = next;
+  g_savePending = true;
   if (appliedVersion) *appliedVersion = next.version;
 
   Serial.printf("[CFG] diterapkan versi %lu (pH %s, r0 %s)\n",

@@ -93,6 +93,9 @@ ConfigApplyResult configApplyJson(const char* json, size_t len, char* errOut,
 // Default PRD §10.2 dalam bentuk JSON (dipakai juga oleh oke/ack).
 const char* configDefaultJson();
 
+// Dipanggil dari task jaringan: menyimpan config yang menunggu ke NVS.
+void configFlushPending();
+
 const char* valveModeName(uint8_t mode);
 const char* valveStateName(uint8_t state);
 uint8_t valveModeFromName(const char* name);

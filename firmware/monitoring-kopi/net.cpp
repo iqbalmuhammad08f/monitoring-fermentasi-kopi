@@ -304,14 +304,15 @@ void mqttSubscribeAll() {
 
 void publishQueuedMessages() {
   OutMessage msg;
-  while (g_mqtt.connected() && xQueueReceive(g_outQueue, &msg, 0) == pdTRUE) {
+  while (g_mqtt.connected() && xQueuePeek(g_outQueue, &msg, 0) == pdTRUE) {
     const char* topic = topicFor(msg.topic);
     if (!g_mqtt.publish(topic, msg.payload, msg.retained)) {
-      // Kembalikan ke antrean depan tidak mungkin; publish ulang gagal berarti
-      // koneksi bermasalah dan pesan akan dibangun ulang dari sumbernya.
-      Serial.printf("[MQTT] publish gagal ke %s\n", topic);
+      // Jangan buang pesan: ACK/event harus sampai. Antrean tetap penuh dan
+      // dicoba lagi pada tick berikutnya setelah koneksi pulih.
+      Serial.printf("[MQTT] publish gagal ke %s, pesan dipertahankan\n", topic);
       break;
     }
+    xQueueReceive(g_outQueue, &msg, 0);  // baru buang setelah sukses
   }
 }
 
@@ -417,6 +418,7 @@ void networkTask(void* arg) {
     }
 
     telemetryFlushPending();
+    configFlushPending();
     vTaskDelay(pdMS_TO_TICKS(NET_TASK_INTERVAL_MS));
   }
 }

@@ -69,11 +69,13 @@ void writeFloat(JsonObject obj, const char* key, float value,
     obj[key] = nullptr;
     return;
   }
-  // Tulis angka dengan jumlah desimal tetap agar payload stabil dan kecil
-  // (ArduinoJson default memakai representasi terpendek float, mis. 2.75685).
-  char buf[20];
-  dtostrf(value, 0, decimals, buf);
-  obj[key] = serialized(buf);
+  // Bulatkan ke jumlah desimal tetap agar payload stabil dan kecil, mis.
+  // 2.75685 menjadi 2.757. Menggunakan serialized(char*) dengan buffer lokal
+  // TIDAK aman: pointer-nya bisa menunjuk alamat stack yang sama untuk semua
+  // field sehingga semua nilai menjadi nilai terakhir.
+  float scale = 1.0f;
+  for (uint8_t i = 0; i < decimals; i++) scale *= 10.0f;
+  obj[key] = roundf(value * scale) / scale;
 }
 
 }  // namespace
