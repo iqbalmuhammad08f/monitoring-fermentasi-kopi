@@ -134,15 +134,8 @@ void updateLed(uint32_t nowMs) {
 }
 
 // ---------------------------------------------------------------- agregat -> record
-void buildRecord(TelemetryRecord* rec) {
-  const SensorSnapshot last = sensorsSnapshot();
-  const ValveStatus valve = valveStatus();
-
-  rec->epoch = telemetryNowEpoch();
-  rec->timeSynced = telemetryTimeSynced();
-  rec->uptimeS = g_nowMs / 1000;
-  rec->seq = telemetryNextSeq();
-
+// Isi rata-rata sensor dari akumulator 10 detik.
+void fillAverages(TelemetryRecord* rec) {
   rec->mustC = g_acc.mean(g_acc.sumMust, g_acc.validMust);
   rec->airC = g_acc.mean(g_acc.sumAir, g_acc.validAir);
   rec->humidityPct = g_acc.mean(g_acc.sumRh, g_acc.validRh);
@@ -150,40 +143,36 @@ void buildRecord(TelemetryRecord* rec) {
   rec->mq3V = g_acc.mean(g_acc.sumMq3V, g_acc.validMq3V);
   rec->auxV0 = g_acc.mean(g_acc.sumAux0, g_acc.count);
   rec->auxV1 = g_acc.mean(g_acc.sumAux1, g_acc.count);
+}
 
-  // Nilai turunan dihitung ulang dari rata-rata tegangan, bukan rata-rata pH,
-  // agar konversi non-linear (MQ-3) tetap benar.
+// Hitung nilai turunan dari rata-rata TEGANGAN, bukan rata-rata hasil konversi:
+// konversi pH linear tapi MQ-3 memakai pangkat, jadi rata-rata tegangan benar.
+void deriveValues(TelemetryRecord* rec) {
+  const SensorSnapshot last = sensorsSnapshot();
   const RuntimeConfig cfg = configSnapshot();
-  if (!isnan(rec->phV)) {
-    if (cfg.ph.valid) {
-      const float denom = cfg.ph.v1 - cfg.ph.v2;
-      if (fabsf(denom) > 1e-6f) {
-        float ph = cfg.ph.ph1 +
-                   (cfg.ph.v1 - rec->phV) * (cfg.ph.ph2 - cfg.ph.ph1) / denom;
-        rec->ph = constrain(ph, 0.0f, 14.0f);
-      }
+
+  if (!isnan(rec->phV) && cfg.ph.valid) {
+    const float denom = cfg.ph.v1 - cfg.ph.v2;
+    if (fabsf(denom) > 1e-6f) {
+      const float ph = cfg.ph.ph1 +
+                       (cfg.ph.v1 - rec->phV) * (cfg.ph.ph2 - cfg.ph.ph1) / denom;
+      rec->ph = constrain(ph, 0.0f, 14.0f);
     }
   }
+
   if (!isnan(rec->mq3V) && cfg.mq3.r0Valid && rec->mq3V > 0.05f &&
       rec->mq3V < cfg.mq3.vcc) {
     const float rs = ((cfg.mq3.vcc - rec->mq3V) / rec->mq3V) * cfg.mq3.rlKohm;
     rec->ethanolMgL = cfg.mq3.a * powf(rs / cfg.mq3.r0Kohm, cfg.mq3.b);
   }
 
-  // Injeksi simulasi (build dev): mengganti HANYA nilai alkohol yang dipakai
-  // logika katup, dan menandai event sebagai simulated.
+  // Injeksi simulasi (build dev) mengganti HANYA nilai alkohol, dan event
+  // ditandai `simulated` agar tidak tertukar dengan data sensor nyata.
   if (KOPI_DEV_FEATURES && sensorsSimulatedEthanolEnabled()) {
     rec->ethanolMgL = sensorsSimulatedEthanol();
   }
 
-  rec->valveState = valve.state;
-  rec->valveMode = valve.mode;
-  rec->valveReason = valve.reason;
-  rec->valveChangedAt = valve.changedAtEpoch;
-
-  // sensor_ok mengikuti AC M1.2: "nilai invalid jadi null + sensor_ok=false".
-  // Jadi flag ini mencerminkan apakah field yang dikirim benar-benar terpakai
-  // (pH butuh kalibrasi 2 titik; ethanol butuh r0_kohm), bukan sekadar wiring.
+  // sensor_ok mengikuti AC M1.2: false bila field yang dikirim null.
   rec->okMask = 0;
   if (g_acc.validMust && last.dsPresent) rec->okMask |= OK_DS18B20;
   if (g_acc.validAir && g_acc.validRh) rec->okMask |= OK_DHT22;
@@ -193,19 +182,52 @@ void buildRecord(TelemetryRecord* rec) {
 
 // ---------------------------------------------------------------- publish
 void createAggregate(uint32_t nowMs) {
+  // Urutan penting: evaluasi katup DULU, baru bentuk record.
+  // Sebelumnya record dibentuk lebih dulu sehingga record pada detik transisi
+  // membawa state lama (etOH 1.17 mg/L tetapi state "closed" padahal event
+  // open terjadi pada detik yang sama).
+  const uint32_t seq = telemetryNextSeq();
+
+  TelemetryRecord measurement;
+  measurement.seq = seq;
+  measurement.epoch = telemetryNowEpoch();
+  measurement.timeSynced = telemetryTimeSynced();
+  measurement.uptimeS = g_nowMs / 1000;
+  fillAverages(&measurement);
+  deriveValues(&measurement);
+
+  valveTick(nowMs, &measurement, /*newMeasurement=*/true);
+  g_lastValveMs = nowMs;
+
+  // State katup dibaca SETELAH valveTick(), jadi record ini membawa keputusan
+  // yang dibuat untuk agregat ini.
+  const ValveStatus valve = valveStatus();
   TelemetryRecord rec;
-  buildRecord(&rec);
+  rec.seq = seq;
+  rec.epoch = measurement.epoch;
+  rec.timeSynced = measurement.timeSynced;
+  rec.uptimeS = measurement.uptimeS;
+  rec.mustC = measurement.mustC;
+  rec.airC = measurement.airC;
+  rec.humidityPct = measurement.humidityPct;
+  rec.ph = measurement.ph;
+  rec.ethanolMgL = measurement.ethanolMgL;
+  rec.phV = measurement.phV;
+  rec.mq3V = measurement.mq3V;
+  rec.auxV0 = measurement.auxV0;
+  rec.auxV1 = measurement.auxV1;
+  rec.okMask = measurement.okMask;
+  rec.valveState = valve.state;
+  rec.valveMode = valve.mode;
+  rec.valveReason = valve.reason;
+  rec.valveChangedAt = valve.changedAtEpoch;
+  rec.valveTriggerValue = valve.lastTriggerValue;
 
   const bool dropped = g_buffer.push(rec);
   if (dropped) {
     Serial.printf("[BUF] penuh, record tertua dibuang (dropped=%lu)\n",
                   (unsigned long)g_buffer.dropped());
   }
-
-  // Evaluasi katup langsung dengan agregat baru: konfirmasi 3 sampel berarti
-  // 3 agregat publish, bukan 3 tick 1 detik.
-  valveTick(nowMs, &rec, /*newMeasurement=*/true);
-  g_lastValveMs = nowMs;
 
   g_acc.reset();
 
@@ -215,14 +237,26 @@ void createAggregate(uint32_t nowMs) {
   }
 }
 
+// ---------------------------------------------------------------- health
+// Satu definisi buffer_pending untuk semua jalur: jumlah record yang benar-benar
+// menunggu di ring buffer. Telemetry & heartbeat memakai nilai yang sama
+// (sebelumnya heartbeat kelebihan 1 karena menghitung sebelum push).
+void fillHealth(HealthInfo* health) {
+  health->bufferPending = g_buffer.pending();
+  health->droppedRecords = g_buffer.dropped();
+  health->publishFailures = netPublishFailures();
+  health->deliveryRetries = netDeliveryRetries();
+}
+
 // ---------------------------------------------------------------- heartbeat
 void sendHeartbeat() {
-  // Heartbeat bukan telemetry: pesan kecil ke topik event agar tidak
-  // mengacak urutan reading dan tetap terlihat di dashboard.
+  // Heartbeat bukan telemetry: pesan kecil ke topik event agar urutan reading
+  // tidak terganggu tetapi kondisi alat tetap terlihat.
   char payload[PAYLOAD_MAX];
-  const size_t len = telemetryBuildHeartbeatJson(
-      g_nowMs / 1000, g_buffer.pending(), g_buffer.dropped(), payload,
-      sizeof(payload));
+  HealthInfo health;
+  fillHealth(&health);
+  const size_t len = telemetryBuildHeartbeatJson(g_nowMs / 1000, health,
+                                                 payload, sizeof(payload));
   if (len > 0) {
     OutMessage msg{};
     msg.topic = OUT_EVENT;
@@ -231,10 +265,11 @@ void sendHeartbeat() {
     netEnqueue(msg);
   }
 
-  Serial.printf("[HB] uptime %lu s | heap %lu | buffer %u | RSSI %d\n",
+  Serial.printf("[HB] uptime %lu s | heap %lu | buffer %u | fail %lu | retry %lu | RSSI %d\n",
                 (unsigned long)(g_nowMs / 1000),
-                (unsigned long)ESP.getFreeHeap(), g_buffer.pending(),
-                (int)netRssi());
+                (unsigned long)ESP.getFreeHeap(), health.bufferPending,
+                (unsigned long)health.publishFailures,
+                (unsigned long)health.deliveryRetries, (int)netRssi());
 }
 
 }  // namespace
@@ -291,18 +326,9 @@ void setup() {
   sensorsStartTask();
   netStartTask();
 
-  // Event boot: memberi tahu backend kapan alat hidup (PRD §13.8#14).
-  {
-    OutMessage bootMsg{};
-    bootMsg.topic = OUT_EVENT;
-    bootMsg.retained = false;
-    char detail[96];
-    snprintf(detail, sizeof(detail), "boot firmware %s, fail-closed",
-             FIRMWARE_VERSION);
-    telemetryBuildDeviceEventJson("boot", detail, bootMsg.payload,
-                                  sizeof(bootMsg.payload));
-    netEnqueue(bootMsg);
-  }
+  // Event boot tidak dikirim di sini: saat boot NTP belum jalan sehingga
+  // `at` akan menjadi 1970. Antrean jaringan mengirimkannya tepat setelah NTP
+  // sinkron (lihat net.cpp). Ini menjaga agar tidak ada timestamp palsu.
 
   const uint32_t nowMs = millis();
   g_lastSampleMs = nowMs;

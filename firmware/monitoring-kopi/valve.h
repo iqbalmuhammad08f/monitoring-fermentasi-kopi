@@ -17,6 +17,10 @@ struct ValveStatus {
   uint8_t mode = VALVE_MODE_AUTO;
   uint8_t reason = REASON_BOOT_FAIL_CLOSED;
   int64_t changedAtEpoch = 0;
+  // Nilai pemicu transisi terakhir (mg/L). NaN untuk aksi manual/purge.
+  // Dipakai agar telemetry pada detik transisi membawa angka yang benar-benar
+  // memicu keputusan, bukan nilai agregat berikutnya.
+  float lastTriggerValue = NAN;
   bool purgeActive = false;
   bool simulated = false;
 };

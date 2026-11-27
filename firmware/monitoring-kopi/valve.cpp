@@ -27,6 +27,7 @@ uint8_t g_state = VALVE_STATE_CLOSED;
 uint8_t g_mode = VALVE_MODE_AUTO;
 uint8_t g_reason = REASON_BOOT_FAIL_CLOSED;
 int64_t g_changedAt = 0;
+float g_lastTriggerValue = NAN;
 bool g_simulated = false;
 
 uint16_t g_openStreak = 0;
@@ -119,6 +120,7 @@ void emitTransition(uint32_t nowMs, uint8_t newState, uint8_t reason,
   const uint8_t oldState = g_state;
   g_reason = reason;
   g_changedAt = telemetryNowEpoch();
+  g_lastTriggerValue = triggerValue;
 
   if (oldState == newState) {
     // Tidak ada transisi fisik; jangan kirim event palsu.
@@ -138,10 +140,18 @@ void emitTransition(uint32_t nowMs, uint8_t newState, uint8_t reason,
     g_openStreak = 0;
   }
 
-  Serial.printf("[VALVE] %s -> %s (%s", valveStateText(oldState),
-                valveStateText(newState), valveReasonName(reason));
-  if (!isnan(triggerValue)) Serial.printf(", %.2f mg/L", triggerValue);
-  Serial.printf(")%s\n", g_simulated ? " [SIM]" : "");
+  // Alasan berbasis alkohol mencetak nilai pemicu; aksi manual, purge, dan
+  // batas keamanan tidak punya nilai mg/L sehingga bagian itu dilewati.
+  if (!isnan(triggerValue)) {
+    Serial.printf("[VALVE] %s -> %s (%s, %.2f mg/L)%s\n",
+                  valveStateText(oldState), valveStateText(newState),
+                  valveReasonName(reason), triggerValue,
+                  g_simulated ? " [SIM]" : "");
+  } else {
+    Serial.printf("[VALVE] %s -> %s (%s)%s\n", valveStateText(oldState),
+                  valveStateText(newState), valveReasonName(reason),
+                  g_simulated ? " [SIM]" : "");
+  }
 
   if (g_transitionHandler) {
     g_transitionHandler(valveStateText(oldState), valveStateText(newState),
@@ -264,6 +274,7 @@ ValveStatus valveStatus() {
   s.mode = g_mode;
   s.reason = g_reason;
   s.changedAtEpoch = g_changedAt;
+  s.lastTriggerValue = g_lastTriggerValue;
   s.purgeActive = g_purgeActive;
   s.simulated = g_simulated;
   return s;

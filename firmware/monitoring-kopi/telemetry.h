@@ -50,6 +50,7 @@ struct TelemetryRecord {
   uint8_t valveMode = VALVE_MODE_AUTO;
   uint8_t valveReason = REASON_NONE;
   int64_t valveChangedAt = 0;
+  float valveTriggerValue = NAN;
   float mustC = NAN;
   float airC = NAN;
   float humidityPct = NAN;
@@ -67,6 +68,10 @@ struct TelemetryRecord {
 struct HealthInfo {
   uint16_t bufferPending = 0;
   uint32_t droppedRecords = 0;
+  // QoS 0: publish() hanya berarti "masuk socket", bukan "diterima broker".
+  // Dua penghitung ini membuat kehilangan data terukur, bukan tak terlihat.
+  uint32_t publishFailures = 0;   // publish() langsung gagal
+  uint32_t deliveryRetries = 0;   // record dikirim ulang karena koneksi putus
 };
 
 // ---------------------------------------------------------------- API
@@ -93,10 +98,9 @@ size_t telemetryBuildValveEventJson(const char* from, const char* to,
                                     const char* reason, float triggerValue,
                                     bool simulated, int64_t atEpoch, char* out,
                                     size_t outLen);
-size_t telemetryBuildDeviceEventJson(const char* type, const char* message,
-                                     char* out, size_t outLen);
-size_t telemetryBuildHeartbeatJson(uint32_t uptimeS, uint16_t bufferPending,
-                                   uint32_t droppedRecords, char* out,
+size_t telemetryBuildHeartbeatJson(uint32_t uptimeS, const HealthInfo& health,
+                                   char* out, size_t outLen);
+size_t telemetryBuildBootEventJson(const HealthInfo& health, char* out,
                                    size_t outLen);
 size_t telemetryBuildConfigAckJson(uint32_t version, bool applied,
                                    const char* reason, char* out, size_t outLen);

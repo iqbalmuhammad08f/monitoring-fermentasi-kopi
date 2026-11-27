@@ -32,6 +32,27 @@ volatile uint32_t g_reconnectCount = 0;
 // Loop (core 1) tidak boleh menyentuh PubSubClient/WiFiClient: status online
 // dibagikan lewat flag ini agar tidak ada data race antar core.
 volatile bool g_online = false;
+volatile uint32_t g_publishFailures = 0;
+volatile uint32_t g_deliveryRetries = 0;
+
+// ---------------------------------------------------------------- deferred pop
+// PubSubClient hanya punya QoS 0: publish()==true berarti paket masuk socket,
+// BUKAN broker menerima. Saat WiFi mulai putus, socket masih menerima tulisan
+// beberapa saat lalu mati -> record sudah dibuang padahal paket hilang.
+// Karena itu record baru di-pop setelah koneksi terbukti hidup selama jendela
+// konfirmasi. Bila koneksi mati di dalam jendela, record dikirim ulang.
+//
+// Batas jujur: ini mitigasi, bukan jaminan QoS 1. Bila broker sudah menerima
+// tetapi koneksi putus sebelum jendela lewat, record akan terkirim dua kali.
+// Dedupe backend via msg_id menangani duplikat; kehilangan data lebih mahal.
+constexpr uint32_t CONFIRM_WINDOW_MS = 1500;
+constexpr uint8_t REPLAY_INFLIGHT_MAX = 4;
+
+uint32_t g_inflightSentMs = 0;
+uint8_t g_inflightCount = 0;
+bool g_inflightActive = false;
+uint32_t g_inflightFirstSeq = 0;  // seq record paling tua yang sedang in-flight
+bool g_bootEventSent = false;
 // RSSI dibaca hanya di task jaringan; loop memakai nilai cache ini agar tidak
 // menyentuh API WiFi dari core lain.
 volatile int8_t g_rssi = 0;
@@ -232,6 +253,11 @@ void wifiTick(uint32_t nowMs) {
   setState(NET_WIFI_CONNECTING);
   Serial.printf("[WIFI] menyambung ke SSID \"%s\"\n", WIFI_SSID);
   WiFi.mode(WIFI_STA);
+  // Kredensial berasal dari config.h (sudah di-flash sebagai bagian firmware).
+  // Tanpa ini, stack WiFi menulis SSID/password ke NVS setiap begin(), dan
+  // setiap tulis flash mematikan cache instruksi kedua core sehingga loop
+  // tertahan ~23 ms - persis spike yang terukur saat uji.
+  WiFi.persistent(false);
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
 
@@ -278,6 +304,17 @@ bool mqttConnect() {
   Serial.printf("[MQTT] terhubung (reconnect #%lu)\n",
                 (unsigned long)g_reconnectCount);
 
+  // Koneksi baru: pengiriman sebelumnya tidak terkonfirmasi. Record yang masih
+  // ada di buffer dikirim ulang (duplikat mungkin, kehilangan tidak).
+  if (g_inflightCount > 0) {
+    g_deliveryRetries += g_inflightCount;
+    Serial.printf("[MQTT] %u record belum terkonfirmasi, akan dikirim ulang\n",
+                  (unsigned)g_inflightCount);
+  }
+  g_inflightCount = 0;
+  g_inflightActive = false;
+  g_bootEventSent = false;  // event boot dikirim setelah NTP pada koneksi ini
+
   g_onlinePublished = false;  // status online baru sah setelah NTP
   return true;
 }
@@ -305,13 +342,38 @@ void mqttSubscribeAll() {
   Serial.println(F("[MQTT] subscribe config + command, state ONLINE"));
 }
 
+void publishBootEventIfReady() {
+  if (g_bootEventSent || !g_mqtt.connected() || !telemetryTimeSynced()) return;
+  OutMessage msg{};
+  msg.topic = OUT_EVENT;
+  msg.retained = false;
+  HealthInfo health;
+  health.bufferPending = g_buffer.pending();
+  health.droppedRecords = g_buffer.dropped();
+  health.publishFailures = g_publishFailures;
+  health.deliveryRetries = g_deliveryRetries;
+  if (telemetryBuildBootEventJson(health, msg.payload, sizeof(msg.payload)) == 0) {
+    return;
+  }
+  if (g_mqtt.publish(g_topicEvent, msg.payload, false)) {
+    g_bootEventSent = true;
+    Serial.println(F("[MQTT] event boot terkirim"));
+  }
+}
+
 void publishQueuedMessages() {
+  // Heartbeat/event membawa field `at`. Sebelum NTP nilainya 1970 sehingga
+  // menyesatkan backend, jadi tahan sampai waktu valid. Status online juga
+  // baru terbit setelah NTP, jadi antrean tidak menumpuk lama.
+  if (!telemetryTimeSynced()) return;
+
   OutMessage msg;
   while (g_mqtt.connected() && xQueuePeek(g_outQueue, &msg, 0) == pdTRUE) {
     const char* topic = topicFor(msg.topic);
     if (!g_mqtt.publish(topic, msg.payload, msg.retained)) {
       // Jangan buang pesan: ACK/event harus sampai. Antrean tetap penuh dan
       // dicoba lagi pada tick berikutnya setelah koneksi pulih.
+      g_publishFailures++;
       Serial.printf("[MQTT] publish gagal ke %s, pesan dipertahankan\n", topic);
       break;
     }
@@ -329,8 +391,31 @@ void publishTelemetryTick(uint32_t nowMs) {
   if (!telemetryTimeSynced()) return;
   if ((uint32_t)(nowMs - lastReplayMs) < REPLAY_INTERVAL_MS) return;
 
+  // -------------------------------------------------------------- konfirmasi
+  // Konfirmasi hanya sah bila koneksi masih hidup untuk seluruh jendela.
+  // Bila koneksi sempat putus, g_inflightActive direset oleh mqttConnect()
+  // dan record di bawah tetap ada di buffer untuk dikirim ulang.
+  if (g_inflightActive && g_inflightCount > 0 &&
+      (uint32_t)(nowMs - g_inflightSentMs) >= CONFIRM_WINDOW_MS) {
+    if (g_mqtt.connected()) {
+      // Pastikan record yang akan di-pop memang record yang dikirim. Bila
+      // buffer sempat penuh dan drop-oldest, seq tertua sudah berbeda dan
+      // mem-pop sebanyak g_inflightCount justru membuang data yang belum
+      // pernah dikirim.
+      TelemetryRecord oldest;
+      if (g_buffer.peekOldest(&oldest) && oldest.seq == g_inflightFirstSeq) {
+        for (uint8_t i = 0; i < g_inflightCount; i++) g_buffer.popOldest();
+      }
+    }
+    g_inflightCount = 0;
+    g_inflightActive = false;
+  }
+
+  if (g_inflightCount >= REPLAY_INFLIGHT_MAX) return;  // tunggu konfirmasi dulu
+
+  // Offset melewati record yang masih menunggu konfirmasi.
   TelemetryRecord rec;
-  if (!g_buffer.peekOldest(&rec)) return;
+  if (!g_buffer.peekAt(g_inflightCount, &rec)) return;
 
   // Record yang dibuat sebelum NTP punya epoch 0. Saat diputar setelah waktu
   // valid, rekonstruksi dari uptime agar urutan tetap benar. Flag
@@ -352,11 +437,13 @@ void publishTelemetryTick(uint32_t nowMs) {
     buffered = g_buffer.pending() > 1;
   }
 
+  // Semua jalur memakai definisi yang sama: record yang belum dikonfirmasi
+  // tetap dihitung pending.
   HealthInfo health;
-  const uint16_t pending = g_buffer.pending();
-  // Record yang sedang dikirim tidak lagi dihitung sebagai pending.
-  health.bufferPending = pending > 0 ? (uint16_t)(pending - 1) : 0;
+  health.bufferPending = g_buffer.pending();
   health.droppedRecords = g_buffer.dropped();
+  health.publishFailures = g_publishFailures;
+  health.deliveryRetries = g_deliveryRetries;
 
   const size_t len = telemetryBuildJson(rec, buffered, health, payload,
                                         sizeof(payload));
@@ -368,10 +455,16 @@ void publishTelemetryTick(uint32_t nowMs) {
   }
 
   if (g_mqtt.publish(g_topicTelemetry, payload, false)) {
-    g_buffer.popOldest();
+    // Jangan pop di sini: tunggu jendela konfirmasi (lihat blok di atas).
+    if (g_inflightCount == 0) {
+      g_inflightActive = true;
+      g_inflightSentMs = nowMs;
+      g_inflightFirstSeq = rec.seq;
+    }
+    if (g_inflightCount < 255) g_inflightCount++;
     lastReplayMs = nowMs;
   } else {
-    Serial.println(F("[MQTT] publish telemetry gagal, coba lagi nanti"));
+    g_publishFailures++;
     lastReplayMs = nowMs;
   }
 }
@@ -409,6 +502,7 @@ void networkTask(void* arg) {
         g_mqtt.loop();
         mqttSubscribeAll();
         publishOnlineStatus();
+        publishBootEventIfReady();
         publishQueuedMessages();
         publishTelemetryTick(nowMs);
         if ((uint32_t)(nowMs - lastMqttPing) > 5000) {
@@ -475,6 +569,8 @@ void netStartTask() {
 NetState netState() { return g_state; }
 bool netIsOnline() { return g_online && g_state == NET_ONLINE; }
 uint32_t netReconnectCount() { return g_reconnectCount; }
+uint32_t netPublishFailures() { return g_publishFailures; }
+uint32_t netDeliveryRetries() { return g_deliveryRetries; }
 int8_t netRssi() { return g_rssi; }
 
 bool netEnqueue(const OutMessage& msg) {

@@ -41,11 +41,16 @@ class RingBuffer {
   }
 
   // Ambil record tertua tanpa membuangnya.
-  bool peekOldest(TelemetryRecord* out) {
+  bool peekOldest(TelemetryRecord* out) { return peekAt(0, out); }
+
+  // Ambil record ke-`offset` dari yang tertua tanpa membuangnya.
+  // Dipakai replay dengan jendela in-flight: record yang sudah dipublish tapi
+  // belum dikonfirmasi tetap di buffer sampai jendela konfirmasi lewat.
+  bool peekAt(uint16_t offset, TelemetryRecord* out) {
     bool ok = false;
     portENTER_CRITICAL(&m_mux);
-    if (m_count > 0) {
-      *out = m_records[m_head];
+    if (offset < m_count) {
+      *out = m_records[(m_head + offset) % BUFFER_CAPACITY];
       ok = true;
     }
     portEXIT_CRITICAL(&m_mux);

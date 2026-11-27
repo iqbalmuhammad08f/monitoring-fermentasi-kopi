@@ -255,6 +255,10 @@ size_t telemetryBuildJson(const TelemetryRecord& rec, bool buffered,
       valve["changed_at"] = changedAt;
     }
     valve["reason"] = valveReasonName(rec.valveReason);
+    // Nilai yang memicu keputusan, dibulatkan seperti sensors.ethanol_mg_l.
+    if (!isnan(rec.valveTriggerValue)) {
+      writeFloat(valve, "trigger_value", rec.valveTriggerValue, 2);
+    }
   }
 
   const RuntimeConfig cfg = configSnapshot();
@@ -264,6 +268,8 @@ size_t telemetryBuildJson(const TelemetryRecord& rec, bool buffered,
   h["free_heap"] = ESP.getFreeHeap();
   h["buffer_pending"] = health.bufferPending;
   h["dropped_records"] = health.droppedRecords;
+  h["publish_failures"] = health.publishFailures;
+  h["delivery_retries"] = health.deliveryRetries;
   h["config_version"] = cfg.version;
 
   JsonObject ok = h["sensor_ok"].to<JsonObject>();
@@ -313,23 +319,25 @@ size_t telemetryBuildValveEventJson(const char* from, const char* to,
   return written < outLen ? written : 0;
 }
 
-size_t telemetryBuildDeviceEventJson(const char* type, const char* message,
-                                     char* out, size_t outLen) {
+size_t telemetryBuildBootEventJson(const HealthInfo& health, char* out,
+                                   size_t outLen) {
   JsonDocument doc;
   doc["schema"] = 1;
-  doc["type"] = type;
+  doc["type"] = "boot";
   doc["device_id"] = DEVICE_ID;
-  doc["message"] = message;
-  char at[32];
-  formatIso8601(telemetryNowEpoch(), at, sizeof(at));
-  doc["at"] = at;
+  doc["firmware"] = FIRMWARE_VERSION;
+  doc["message"] = "boot fail-closed";
+  doc["at"] = nullptr;  // waktu tidak diketahui dengan pasti
+  doc["buffer_pending"] = health.bufferPending;
+  doc["dropped_records"] = health.droppedRecords;
+  doc["publish_failures"] = health.publishFailures;
+  doc["delivery_retries"] = health.deliveryRetries;
   const size_t written = serializeJson(doc, out, outLen);
   return written < outLen ? written : 0;
 }
 
-size_t telemetryBuildHeartbeatJson(uint32_t uptimeS, uint16_t bufferPending,
-                                   uint32_t droppedRecords, char* out,
-                                   size_t outLen) {
+size_t telemetryBuildHeartbeatJson(uint32_t uptimeS, const HealthInfo& health,
+                                   char* out, size_t outLen) {
   JsonDocument doc;
   doc["schema"] = 1;
   doc["type"] = "heartbeat";
@@ -340,8 +348,10 @@ size_t telemetryBuildHeartbeatJson(uint32_t uptimeS, uint16_t bufferPending,
   doc["uptime_s"] = uptimeS;
   doc["free_heap"] = ESP.getFreeHeap();
   doc["rssi"] = netRssi();
-  doc["buffer_pending"] = bufferPending;
-  doc["dropped_records"] = droppedRecords;
+  doc["buffer_pending"] = health.bufferPending;
+  doc["dropped_records"] = health.droppedRecords;
+  doc["publish_failures"] = health.publishFailures;
+  doc["delivery_retries"] = health.deliveryRetries;
   doc["firmware"] = FIRMWARE_VERSION;
   const size_t written = serializeJson(doc, out, outLen);
   return written < outLen ? written : 0;

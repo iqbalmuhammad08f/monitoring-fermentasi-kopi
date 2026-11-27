@@ -40,6 +40,11 @@ NetState netState();
 bool netIsOnline();
 uint32_t netReconnectCount();
 int8_t netRssi();  // cache dari task jaringan, aman dipanggil dari loop
+
+// Metrik pengiriman. QoS 0 tidak menjamin data sampai, jadi kehilangan harus
+// terukur dan terlihat di health telemetry, bukan tersembunyi.
+uint32_t netPublishFailures();
+uint32_t netDeliveryRetries();
 const char* netStateName(NetState state);
 
 // Kirim pesan keluar dari task mana pun. Return false bila antrean penuh.
