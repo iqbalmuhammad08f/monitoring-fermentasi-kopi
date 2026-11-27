@@ -85,6 +85,8 @@ void printCalibrationGuide() {
 }
 
 void handleCal(const char* rest, uint8_t point) {
+  // `rest` sudah berupa argumen murni (cmd dipisah di handleCommand), jadi
+  // jangan di-sscanf lagi: itu akan mengambil token pertama yang salah.
   const float phTarget = atof(rest);
   if (!(phTarget >= 0.0f && phTarget <= 14.0f)) {
     Serial.println(F("Format: CAL1 <pH>  (mis. CAL1 4.01)"));
@@ -96,17 +98,21 @@ void handleCal(const char* rest, uint8_t point) {
     return;
   }
 
-  char json[256];
+  const RuntimeConfig before = configSnapshot();
+  char json[320];
   if (point == 1) {
+    // Mulai sesi kalibrasi baru: v2 dikosongkan agar tidak tercampur dengan
+    // sesi sebelumnya.
     snprintf(json, sizeof(json),
              "{\"version\":%lu,\"calibration\":{\"ph\":{\"v1\":%.4f,"
-             "\"ph1\":%.2f}}}",
-             (unsigned long)(configSnapshot().version + 1), volts, phTarget);
+             "\"ph1\":%.2f,\"v2\":null}}}",
+             (unsigned long)(before.version + 1), volts, phTarget);
   } else {
     snprintf(json, sizeof(json),
-             "{\"version\":%lu,\"calibration\":{\"ph\":{\"v2\":%.4f,"
-             "\"ph2\":%.2f}}}",
-             (unsigned long)(configSnapshot().version + 1), volts, phTarget);
+             "{\"version\":%lu,\"calibration\":{\"ph\":{\"v1\":%.4f,"
+             "\"ph1\":%.2f,\"v2\":%.4f,\"ph2\":%.2f}}}",
+             (unsigned long)(before.version + 1), before.ph.v1, before.ph.ph1,
+             volts, phTarget);
   }
 
   // Terapkan sebagai config lokal (sama persis jalur MQTT) lalu simpan NVS.
@@ -114,9 +120,15 @@ void handleCal(const char* rest, uint8_t point) {
   uint32_t version = 0;
   const ConfigApplyResult res =
       configApplyJson(json, strlen(json), err, sizeof(err), &version);
+  const PhCalibration cal = configSnapshot().ph;
   Serial.printf("CAL%u: %.4f V @ pH %.2f -> %s%s%s\n", point, volts, phTarget,
                 res == CONFIG_APPLIED ? "OK" : "DITOLAK",
                 err[0] ? " (" : "", err[0] ? err : "");
+  if (res == CONFIG_APPLIED) {
+    Serial.printf("   status kalibrasi: %s (v1=%.4f v2=%.4f)\n",
+                  cal.valid ? "VALID" : "belum lengkap/valid",
+                  cal.v1, cal.v2);
+  }
   if (res != CONFIG_APPLIED) {
     Serial.println(F("Butuh dua titik dengan selisih >= 0.05 V. Ulangi dengan buffer berbeda."));
   }

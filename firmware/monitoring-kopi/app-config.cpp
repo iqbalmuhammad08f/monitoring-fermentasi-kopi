@@ -25,6 +25,9 @@ bool finiteIn(float value, float lo, float hi) {
 
 bool phCalibrationUsable(const PhCalibration& cal) {
   if (!isfinite(cal.v1) || !isfinite(cal.v2)) return false;
+  // Kedua titik WAJIB terisi. Tanpa cek ini, v2=0 (belum diisi) menghasilkan
+  // |V1-V2| ~2.9 V yang lolos rentang dan dianggap kalibrasi valid.
+  if (cal.v1 < 0.1f || cal.v2 < 0.1f) return false;
   const float dv = fabsf(cal.v1 - cal.v2);
   // Dua titik yang nyaris sama menghasilkan slope tak berarti (HARDWARE-CHECK §3.3).
   return dv >= 0.05f && dv <= 3.0f;
@@ -39,8 +42,13 @@ void readPhCalibration(JsonVariantConst v, PhCalibration* out) {
     out->calibratedAtEpoch = 0;
     return;
   }
-  if (v["v1"].is<float>() || v["v1"].is<int>()) out->v1 = v["v1"].as<float>();
-  if (v["v2"].is<float>() || v["v2"].is<int>()) out->v2 = v["v2"].as<float>();
+  // Titik yang TIDAK dikirim harus dikosongkan. Mewariskan v2 lama saat hanya
+  // v1 dikirim (kasus CAL1) mencampur dua sesi kalibrasi dan menghasilkan
+  // slope palsu yang lolos validasi.
+  const bool hasV1 = v["v1"].is<float>() || v["v1"].is<int>();
+  const bool hasV2 = v["v2"].is<float>() || v["v2"].is<int>();
+  out->v1 = hasV1 ? v["v1"].as<float>() : 0.0f;
+  out->v2 = hasV2 ? v["v2"].as<float>() : 0.0f;
   if (v["ph1"].is<float>() || v["ph1"].is<int>()) out->ph1 = v["ph1"].as<float>();
   if (v["ph2"].is<float>() || v["ph2"].is<int>()) out->ph2 = v["ph2"].as<float>();
   out->calibratedAtEpoch = v["calibrated_at"].is<int64_t>()
@@ -410,13 +418,18 @@ ConfigApplyResult configApplyJson(const char* json, size_t len, char* errOut,
     snprintf(errOut, errOutLen, "rl_kohm dan vcc MQ-3 harus > 0");
     return CONFIG_REJECTED;
   }
-  // Titik pH yang dikirim tapi degenerate => tolak, jangan simpan angka sampah.
-  JsonVariantConst phNode = doc["calibration"]["ph"];
-  if (phNode.is<JsonObjectConst>() && (phNode["v1"].is<float>() || phNode["v1"].is<int>())) {
-    if (!phCalibrationUsable(next.ph)) {
-      snprintf(errOut, errOutLen, "kalibrasi pH tidak valid (|V1-V2| minimal 0.05 V)");
-      return CONFIG_REJECTED;
-    }
+  // Kalibrasi parsial (baru satu titik) boleh disimpan sebagai status "belum
+  // terkalibrasi". Tetapi bila KEDUA titik sudah ada dan jaraknya < 0.05 V,
+  // tolak: slope-nya tak berarti dan probe biasanya belum dicelup buffer.
+  const bool bothPointsPresent =
+      isfinite(next.ph.v1) && isfinite(next.ph.v2) && next.ph.v1 > 0.0f &&
+      next.ph.v2 > 0.0f;
+  const bool phNodePresent = doc["calibration"]["ph"].is<JsonObjectConst>();
+  if (phNodePresent && bothPointsPresent && !phCalibrationUsable(next.ph)) {
+    snprintf(errOut, errOutLen,
+             "kalibrasi pH tidak valid: |V1-V2| harus 0.05-3.0 V dan kedua "
+             "titik > 0.1 V");
+    return CONFIG_REJECTED;
   }
   if (!next.mq3.r0Valid) {
     next.mq3.r0Kohm = 0.0f;  // null eksplisit: otomasi alkohol nonaktif
