@@ -1,0 +1,492 @@
+// ============================================================================
+//  NET — implementasi (task jaringan core 0)
+// ============================================================================
+
+#include "net.h"
+
+#include <ArduinoJson.h>
+#include <PubSubClient.h>
+#include <WiFi.h>
+#include <math.h>
+#include <time.h>
+
+#include "app-config.h"
+#include "ring-buffer.h"
+#include "settings.h"
+#include "telemetry.h"
+#include "valve.h"
+
+namespace {
+
+constexpr uint8_t OUT_QUEUE_LEN = 12;
+constexpr uint32_t WIFI_BACKOFF_MS[] = {1000, 2000, 5000, 10000, 30000};
+constexpr uint8_t WIFI_BACKOFF_COUNT =
+    sizeof(WIFI_BACKOFF_MS) / sizeof(WIFI_BACKOFF_MS[0]);
+constexpr uint32_t MQTT_RETRY_MS = 5000;      // AC: reconnect <= 60 s
+constexpr uint32_t NTP_RETRY_MS = 10000;
+constexpr uint32_t NET_TASK_INTERVAL_MS = 20;
+constexpr uint32_t TELEMETRY_BUF_LEN = 1024;
+
+volatile NetState g_state = NET_BOOT;
+volatile uint32_t g_reconnectCount = 0;
+// Loop (core 1) tidak boleh menyentuh PubSubClient/WiFiClient: status online
+// dibagikan lewat flag ini agar tidak ada data race antar core.
+volatile bool g_online = false;
+// RSSI dibaca hanya di task jaringan; loop memakai nilai cache ini agar tidak
+// menyentuh API WiFi dari core lain.
+volatile int8_t g_rssi = 0;
+
+WiFiClient g_wifiClient;
+PubSubClient g_mqtt(g_wifiClient);
+QueueHandle_t g_outQueue = nullptr;
+
+char g_topicTelemetry[TOPIC_FULL_MAX];
+char g_topicEvent[TOPIC_FULL_MAX];
+char g_topicStatus[TOPIC_FULL_MAX];
+char g_topicConfig[TOPIC_FULL_MAX];
+char g_topicConfigAck[TOPIC_FULL_MAX];
+char g_topicCommand[TOPIC_FULL_MAX];
+char g_topicCommandAck[TOPIC_FULL_MAX];
+
+uint8_t g_wifiBackoffIndex = 0;
+uint32_t g_wifiNextAttemptMs = 0;
+uint32_t g_mqttNextAttemptMs = 0;
+uint32_t g_ntpNextAttemptMs = 0;
+bool g_ntpRequested = false;
+bool g_mqttSubscribed = false;
+bool g_onlinePublished = false;
+
+// ---------------------------------------------------------------- topik
+void buildTopics() {
+  settings::buildTopic(g_topicTelemetry, sizeof(g_topicTelemetry), TOPIC_TELEMETRY);
+  settings::buildTopic(g_topicEvent, sizeof(g_topicEvent), TOPIC_EVENT);
+  settings::buildTopic(g_topicStatus, sizeof(g_topicStatus), TOPIC_STATUS);
+  settings::buildTopic(g_topicConfig, sizeof(g_topicConfig), TOPIC_CONFIG);
+  settings::buildTopic(g_topicConfigAck, sizeof(g_topicConfigAck), TOPIC_CONFIG_ACK);
+  settings::buildTopic(g_topicCommand, sizeof(g_topicCommand), TOPIC_COMMAND);
+  settings::buildTopic(g_topicCommandAck, sizeof(g_topicCommandAck), TOPIC_COMMAND_ACK);
+}
+
+const char* topicFor(uint8_t id) {
+  switch (id) {
+    case OUT_EVENT:
+      return g_topicEvent;
+    case OUT_CONFIG_ACK:
+      return g_topicConfigAck;
+    case OUT_COMMAND_ACK:
+      return g_topicCommandAck;
+    case OUT_STATUS:
+      return g_topicStatus;
+    default:
+      return g_topicEvent;
+  }
+}
+
+void setState(NetState next) {
+  if (g_state == next) return;
+  g_state = next;
+}
+
+// ---------------------------------------------------------------- waktu
+bool timeLooksValid() {
+  return time(nullptr) > 1600000000;  // ~ Sep 2020
+}
+
+void requestNtp() {
+  configTime(0, 0, NTP_SERVER_1, NTP_SERVER_2);
+  g_ntpRequested = true;
+  g_ntpNextAttemptMs = millis() + NTP_RETRY_MS;
+  Serial.printf("[NTP] minta waktu ke %s / %s\n", NTP_SERVER_1, NTP_SERVER_2);
+}
+
+// ---------------------------------------------------------------- inbound MQTT
+void handleConfigMessage(const char* payload, unsigned int len) {
+  char err[96];
+  uint32_t version = 0;
+  const ConfigApplyResult result =
+      configApplyJson(payload, len, err, sizeof(err), &version);
+
+  OutMessage msg{};
+  msg.topic = OUT_CONFIG_ACK;
+  msg.retained = false;
+  telemetryBuildConfigAckJson(version, result == CONFIG_APPLIED, err,
+                              msg.payload, sizeof(msg.payload));
+  netEnqueue(msg);
+
+  Serial.printf("[CFG] %s versi %lu%s%s\n",
+                result == CONFIG_APPLIED ? "applied" : "rejected",
+                (unsigned long)version, err[0] ? " - " : "", err);
+}
+
+void handleCommandMessage(const char* payload, unsigned int len) {
+  JsonDocument doc;
+  const DeserializationError err = deserializeJson(doc, payload, len);
+  if (err) {
+    Serial.printf("[CMD] payload invalid: %s\n", err.c_str());
+    return;
+  }
+
+  const char* commandId = doc["command_id"] | "";
+  const char* type = doc["type"] | "";
+  if (commandId[0] == '\0' || type[0] == '\0') {
+    Serial.println(F("[CMD] command_id/type kosong, diabaikan"));
+    return;
+  }
+
+  ValveCommandRequest req{};
+  snprintf(req.commandId, sizeof(req.commandId), "%s", commandId);
+  if (!strcmp(type, "valve_open")) {
+    req.type = VALVE_CMD_OPEN;
+  } else if (!strcmp(type, "valve_close")) {
+    req.type = VALVE_CMD_CLOSE;
+  } else if (!strcmp(type, "valve_auto")) {
+    req.type = VALVE_CMD_AUTO;
+  } else {
+    Serial.printf("[CMD] tipe tidak dikenal: %s\n", type);
+    OutMessage nack{};
+    nack.topic = OUT_COMMAND_ACK;
+    telemetryBuildCommandAckJson(commandId, false, "unknown_type",
+                                 valveStatus().state, nack.payload,
+                                 sizeof(nack.payload));
+    netEnqueue(nack);
+    return;
+  }
+
+  JsonVariantConst params = doc["params"];
+  if (params["duration_s"].is<int>() || params["duration_s"].is<float>()) {
+    req.durationS = (uint16_t)params["duration_s"].as<int>();
+  }
+  req.expiresAt = iso8601ToEpoch(doc["expires_at"] | "");
+
+  if (!valveEnqueueCommand(req)) {
+    OutMessage nack{};
+    nack.topic = OUT_COMMAND_ACK;
+    telemetryBuildCommandAckJson(commandId, false, "queue_full",
+                                 valveStatus().state, nack.payload,
+                                 sizeof(nack.payload));
+    netEnqueue(nack);
+    Serial.println(F("[CMD] antrean penuh"));
+    return;
+  }
+  Serial.printf("[CMD] %s (%s) masuk antrean\n", commandId, type);
+}
+
+void onMqttMessage(char* topic, uint8_t* payload, unsigned int len) {
+  // PubSubClient tidak menambahkan NUL; buat salinan terbatas yang aman.
+  static char text[PAYLOAD_MAX];
+  const unsigned int copyLen = len < sizeof(text) - 1 ? len : sizeof(text) - 1;
+  memcpy(text, payload, copyLen);
+  text[copyLen] = '\0';
+
+  if (!strcmp(topic, g_topicConfig)) {
+    handleConfigMessage(text, copyLen);
+  } else if (!strcmp(topic, g_topicCommand)) {
+    handleCommandMessage(text, copyLen);
+  }
+}
+
+// ---------------------------------------------------------------- koneksi
+bool wifiIsUp() { return WiFi.status() == WL_CONNECTED; }
+
+// Satu percobaan diberi jendela asosiasi; ESP32 umumnya butuh 3-6 s untuk
+// associate + DHCP. Backoff baru dihitung setelah jendela ini habis, agar
+// percobaan tidak dipotong di tengah jalan (itu membuat boot lambat).
+constexpr uint32_t WIFI_ATTEMPT_WINDOW_MS = 12000;
+
+bool g_wifiAttemptActive = false;
+uint32_t g_wifiAttemptStartedMs = 0;
+
+void wifiTick(uint32_t nowMs) {
+  if (wifiIsUp()) {
+    g_rssi = (int8_t)WiFi.RSSI();
+    if (g_wifiAttemptActive || g_wifiBackoffIndex != 0) {
+      g_rssi = (int8_t)WiFi.RSSI();
+    Serial.printf("[WIFI] terhubung, IP %s, RSSI %d dBm\n",
+                    WiFi.localIP().toString().c_str(), (int)g_rssi);
+    }
+    g_wifiBackoffIndex = 0;
+    g_wifiAttemptActive = false;
+    return;
+  }
+
+  if (g_wifiAttemptActive) {
+    if ((uint32_t)(nowMs - g_wifiAttemptStartedMs) < WIFI_ATTEMPT_WINDOW_MS) {
+      return;  // masih dalam jendela asosiasi
+    }
+    // Percobaan gagal.
+    g_wifiAttemptActive = false;
+    Serial.printf("[WIFI] percobaan gagal (status %d), backoff berikutnya %lu ms\n",
+                  (int)WiFi.status(),
+                  (unsigned long)WIFI_BACKOFF_MS[g_wifiBackoffIndex]);
+    if (g_wifiBackoffIndex < WIFI_BACKOFF_COUNT - 1) g_wifiBackoffIndex++;
+    g_wifiNextAttemptMs = nowMs + WIFI_BACKOFF_MS[g_wifiBackoffIndex];
+    WiFi.disconnect(true, false);
+    return;
+  }
+
+  if ((int32_t)(nowMs - g_wifiNextAttemptMs) < 0) return;
+
+  setState(NET_WIFI_CONNECTING);
+  Serial.printf("[WIFI] menyambung ke SSID \"%s\"\n", WIFI_SSID);
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+
+  g_wifiAttemptActive = true;
+  g_wifiAttemptStartedMs = nowMs;
+}
+
+void mqttDisconnect() {
+  // Jangan kirim paket DISCONNECT saat WiFi putus: biarkan broker mendeteksi
+  // timeout keepalive lalu menerbitkan LWT `offline` (retained). Ini yang
+  // diuji pada M1.3/M1.8, bukan disconnect rapi.
+  g_online = false;
+  g_onlinePublished = false;
+  g_mqttSubscribed = false;
+  g_wifiClient.stop();
+  if (wifiIsUp()) setState(NET_MQTT_CONNECTING);
+}
+
+bool mqttConnect() {
+  if (g_mqtt.connected()) return true;
+
+  char clientId[48];
+  char bootId[8];
+  telemetryBootId(bootId, sizeof(bootId));
+  snprintf(clientId, sizeof(clientId), "%s-%s", DEVICE_ID, bootId);
+
+  setState(NET_MQTT_CONNECTING);
+  Serial.printf("[MQTT] connect %s:%d\n", MQTT_HOST, MQTT_PORT);
+
+  const char* user = MQTT_USERNAME[0] ? MQTT_USERNAME : nullptr;
+  const char* pass = MQTT_PASSWORD[0] ? MQTT_PASSWORD : nullptr;
+
+  const bool ok = g_mqtt.connect(
+      clientId, user, pass,
+      g_topicStatus, 1, /*willRetain=*/true, "offline");
+  if (!ok) {
+    Serial.printf("[MQTT] gagal, state=%d\n", g_mqtt.state());
+    g_mqttNextAttemptMs = millis() + MQTT_RETRY_MS;
+    return false;
+  }
+
+  g_mqttSubscribed = false;
+  g_reconnectCount++;
+  Serial.printf("[MQTT] terhubung (reconnect #%lu)\n",
+                (unsigned long)g_reconnectCount);
+
+  g_onlinePublished = false;  // status online baru sah setelah NTP
+  return true;
+}
+
+void publishOnlineStatus() {
+  if (g_onlinePublished || !g_mqtt.connected()) return;
+  if (!telemetryTimeSynced()) return;  // jangan kirim timestamp 1970
+
+  char payload[192];
+  if (telemetryBuildStatusJson("online", payload, sizeof(payload)) == 0) return;
+  if (g_mqtt.publish(g_topicStatus, payload, /*retained=*/true)) {
+    g_onlinePublished = true;
+    Serial.println(F("[MQTT] status online (retained)"));
+  }
+}
+
+void mqttSubscribeAll() {
+  if (g_mqttSubscribed || !g_mqtt.connected()) return;
+  g_mqtt.subscribe(g_topicConfig, 1);
+  g_mqtt.subscribe(g_topicCommand, 1);
+  g_mqttSubscribed = true;
+  g_online = true;
+  setState(NET_ONLINE);
+  publishOnlineStatus();
+  Serial.println(F("[MQTT] subscribe config + command, state ONLINE"));
+}
+
+void publishQueuedMessages() {
+  OutMessage msg;
+  while (g_mqtt.connected() && xQueueReceive(g_outQueue, &msg, 0) == pdTRUE) {
+    const char* topic = topicFor(msg.topic);
+    if (!g_mqtt.publish(topic, msg.payload, msg.retained)) {
+      // Kembalikan ke antrean depan tidak mungkin; publish ulang gagal berarti
+      // koneksi bermasalah dan pesan akan dibangun ulang dari sumbernya.
+      Serial.printf("[MQTT] publish gagal ke %s\n", topic);
+      break;
+    }
+  }
+}
+
+void publishTelemetryTick(uint32_t nowMs) {
+  static uint32_t lastReplayMs = 0;
+  static char payload[TELEMETRY_BUF_LEN];
+
+  if (!g_mqtt.connected()) return;
+  // Jangan publish sebelum NTP: recorded_at 1970 akan mengacaukan urutan data
+  // di backend. Record tetap menumpuk di buffer dan diputar setelah waktu valid.
+  if (!telemetryTimeSynced()) return;
+  if ((uint32_t)(nowMs - lastReplayMs) < REPLAY_INTERVAL_MS) return;
+
+  TelemetryRecord rec;
+  if (!g_buffer.peekOldest(&rec)) return;
+
+  // Record yang dibuat sebelum NTP punya epoch 0. Saat diputar setelah waktu
+  // valid, rekonstruksi dari uptime agar urutan tetap benar. Flag
+  // time_synced tetap false: itu jujur menyatakan waktunya estimasi.
+  if (rec.epoch == 0) {
+    const int64_t nowEpoch = telemetryNowEpoch();
+    const uint32_t nowUptime = millis() / 1000;
+    if (nowEpoch > 0 && nowUptime >= rec.uptimeS) {
+      rec.epoch = nowEpoch - (int64_t)(nowUptime - rec.uptimeS);
+    }
+  }
+
+  const int64_t nowEpoch = telemetryNowEpoch();
+  bool buffered;
+  if (nowEpoch > 0 && rec.epoch > 0) {
+    buffered = (nowEpoch - rec.epoch) * 1000 > (int64_t)REPLAY_AGE_BUFFERED_MS;
+  } else {
+    // Waktu belum sinkron: anggap buffered bila memang menumpuk.
+    buffered = g_buffer.pending() > 1;
+  }
+
+  HealthInfo health;
+  const uint16_t pending = g_buffer.pending();
+  // Record yang sedang dikirim tidak lagi dihitung sebagai pending.
+  health.bufferPending = pending > 0 ? (uint16_t)(pending - 1) : 0;
+  health.droppedRecords = g_buffer.dropped();
+
+  const size_t len = telemetryBuildJson(rec, buffered, health, payload,
+                                        sizeof(payload));
+  if (len == 0) {
+    // Payload terlalu besar: jangan buang data, tapi jangan pula macet.
+    Serial.println(F("[MQTT] serializer telemetry 0 byte, record dipertahankan"));
+    lastReplayMs = nowMs;
+    return;
+  }
+
+  if (g_mqtt.publish(g_topicTelemetry, payload, false)) {
+    g_buffer.popOldest();
+    lastReplayMs = nowMs;
+  } else {
+    Serial.println(F("[MQTT] publish telemetry gagal, coba lagi nanti"));
+    lastReplayMs = nowMs;
+  }
+}
+
+void networkTask(void* arg) {
+  (void)arg;
+  uint32_t lastMqttPing = 0;
+
+  for (;;) {
+    const uint32_t nowMs = millis();
+
+    wifiTick(nowMs);
+
+    if (wifiIsUp()) {
+      if (!g_ntpRequested && !timeLooksValid()) {
+        requestNtp();
+      }
+      if (g_ntpRequested && !telemetryTimeSynced() && timeLooksValid()) {
+        telemetryMarkTimeSynced(true);
+        setState(NET_MQTT_CONNECTING);
+        Serial.printf("[NTP] waktu tersinkron: %s\n",
+                      "epoch valid");
+      } else if (g_ntpRequested && !telemetryTimeSynced() &&
+                 (int32_t)(nowMs - g_ntpNextAttemptMs) >= 0) {
+        requestNtp();
+      }
+
+      if (!g_mqtt.connected()) {
+        if ((int32_t)(nowMs - g_mqttNextAttemptMs) >= 0) {
+          mqttConnect();
+        }
+      } else {
+        g_mqtt.loop();
+        mqttSubscribeAll();
+        publishOnlineStatus();
+        publishQueuedMessages();
+        publishTelemetryTick(nowMs);
+        if ((uint32_t)(nowMs - lastMqttPing) > 5000) {
+          lastMqttPing = nowMs;
+        }
+      }
+    } else {
+      if (g_mqtt.connected()) mqttDisconnect();
+      if (telemetryTimeSynced() && g_ntpRequested) {
+        // Waktu tetap dipakai walau WiFi putus; jangan reset flag.
+      }
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(NET_TASK_INTERVAL_MS));
+  }
+}
+
+}  // namespace
+
+// ============================================================================
+//  API
+// ============================================================================
+
+const char* netStateName(NetState state) {
+  switch (state) {
+    case NET_BOOT:
+      return "BOOT";
+    case NET_WIFI_CONNECTING:
+      return "WIFI_CONNECTING";
+    case NET_TIME_SYNC:
+      return "TIME_SYNC";
+    case NET_MQTT_CONNECTING:
+      return "MQTT_CONNECTING";
+    case NET_ONLINE:
+      return "ONLINE";
+    case NET_ERROR:
+      return "ERROR";
+    default:
+      return "?";
+  }
+}
+
+void netBegin() {
+  buildTopics();
+  g_outQueue = xQueueCreate(OUT_QUEUE_LEN, sizeof(OutMessage));
+  g_mqtt.setServer(MQTT_HOST, MQTT_PORT);
+  g_mqtt.setBufferSize(MQTT_BUFFER_SIZE);
+  g_mqtt.setKeepAlive(MQTT_KEEPALIVE_S);
+  g_mqtt.setSocketTimeout(MQTT_SOCKET_TIMEOUT_S);
+  g_mqtt.setCallback(onMqttMessage);
+
+  Serial.printf("[NET] broker %s:%d, device %s\n", MQTT_HOST, MQTT_PORT,
+                DEVICE_ID);
+  Serial.printf("[NET] topik telemetry %s\n", g_topicTelemetry);
+}
+
+void netStartTask() {
+  xTaskCreatePinnedToCore(networkTask, "kopi-net", 8192, nullptr, 1, nullptr,
+                          /*core=*/0);
+}
+
+NetState netState() { return g_state; }
+bool netIsOnline() { return g_online && g_state == NET_ONLINE; }
+uint32_t netReconnectCount() { return g_reconnectCount; }
+int8_t netRssi() { return g_rssi; }
+
+bool netEnqueue(const OutMessage& msg) {
+  if (!g_outQueue) return false;
+  return xQueueSend(g_outQueue, &msg, 0) == pdTRUE;
+}
+
+void netDrainValveFeedback() {
+  ValveCommandResult result;
+  while (valvePollCommandResult(&result)) {
+    OutMessage msg{};
+    msg.topic = OUT_COMMAND_ACK;
+    msg.retained = false;
+    telemetryBuildCommandAckJson(result.commandId, result.applied,
+                                 result.error, result.valveState, msg.payload,
+                                 sizeof(msg.payload));
+    netEnqueue(msg);
+
+    if (result.duplicate) {
+      Serial.printf("[CMD] ACK duplikat untuk %s..\n", result.commandId);
+    }
+  }
+}

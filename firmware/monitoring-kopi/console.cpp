@@ -1,0 +1,220 @@
+// ============================================================================
+//  CONSOLE — implementasi
+// ============================================================================
+
+#include "console.h"
+
+#include <math.h>
+
+#include "app-config.h"
+#include "net.h"
+#include "ring-buffer.h"
+#include "sensors.h"
+#include "settings.h"
+#include "telemetry.h"
+#include "valve.h"
+
+namespace {
+
+constexpr uint8_t LINE_BUF_MAX = 96;
+
+char g_line[LINE_BUF_MAX];
+uint8_t g_lineLen = 0;
+
+void printStatus() {
+  const RuntimeConfig cfg = configSnapshot();
+  const SensorSnapshot s = sensorsSnapshot();
+  const ValveStatus v = valveStatus();
+
+  Serial.println(F("--- STATUS ---"));
+  Serial.printf("uptime %lu s | heap %lu | RSSI %d dBm | net %s\n",
+                (unsigned long)(millis() / 1000),
+                (unsigned long)ESP.getFreeHeap(), (int)netRssi(),
+                netStateName(netState()));
+  Serial.printf("ADS %s | DS18B20 %s | DHT22 %s (fail %u)\n",
+                s.adsPresent ? "OK" : "GAGAL",
+                s.dsPresent ? "OK" : "GAGAL",
+                (s.okMask & OK_DHT22) ? "OK" : "GAGAL", s.dhtFailStreak);
+  Serial.printf("must %s | udara %s C | RH %s %%\n",
+                isnan(s.mustC) ? "null" : String(s.mustC, 2).c_str(),
+                isnan(s.airC) ? "null" : String(s.airC, 2).c_str(),
+                isnan(s.humidityPct) ? "null" : String(s.humidityPct, 1).c_str());
+  Serial.printf("ph_v %.4f V | pH %s | mq3_v %.4f V | etOH %s mg/L\n",
+                isnan(s.phV) ? 0.0f : s.phV,
+                isnan(s.ph) ? "null (belum terkalibrasi)" : String(s.ph, 2).c_str(),
+                isnan(s.mq3V) ? 0.0f : s.mq3V,
+                isnan(s.ethanolMgL) ? "null (r0 null)" : String(s.ethanolMgL, 2).c_str());
+  Serial.printf("katup %s | mode %s | buffer %u | dropped %lu | cfg v%lu\n",
+                valveStateText(v.state), valveModeName(v.mode),
+                g_buffer.pending(), (unsigned long)g_buffer.dropped(),
+                (unsigned long)cfg.version);
+}
+
+void printCalibrationGuide() {
+  Serial.println(F("--- KALIBRASI pH 2 TITIK ---"));
+  Serial.println(F("1. Bilas probe, celup ke buffer 4,01, tunggu 30-60 s"));
+  Serial.println(F("2. Ketik: CAL1 4.01"));
+  Serial.println(F("3. Bilas, celup ke buffer 6,86, tunggu stabil"));
+  Serial.println(F("4. Ketik: CAL2 6.86"));
+  Serial.println(F("5. Periksa slope 0.15-0.22 V/pH"));
+  Serial.println(F("Config juga bisa dikirim via MQTT kopi/v1/<id>/config"));
+}
+
+void handleCal(const char* rest, uint8_t point) {
+  const float phTarget = atof(rest);
+  if (!(phTarget >= 0.0f && phTarget <= 14.0f)) {
+    Serial.println(F("Format: CAL1 <pH>  (mis. CAL1 4.01)"));
+    return;
+  }
+  const float volts = sensorsReadPhVoltsBlocking();
+  if (isnan(volts)) {
+    Serial.println(F("Gagal baca ADS1115 (sensor tidak terdeteksi)"));
+    return;
+  }
+
+  char json[256];
+  if (point == 1) {
+    snprintf(json, sizeof(json),
+             "{\"version\":%lu,\"calibration\":{\"ph\":{\"v1\":%.4f,"
+             "\"ph1\":%.2f}}}",
+             (unsigned long)(configSnapshot().version + 1), volts, phTarget);
+  } else {
+    snprintf(json, sizeof(json),
+             "{\"version\":%lu,\"calibration\":{\"ph\":{\"v2\":%.4f,"
+             "\"ph2\":%.2f}}}",
+             (unsigned long)(configSnapshot().version + 1), volts, phTarget);
+  }
+
+  // Terapkan sebagai config lokal (sama persis jalur MQTT) lalu simpan NVS.
+  char err[96];
+  uint32_t version = 0;
+  const ConfigApplyResult res =
+      configApplyJson(json, strlen(json), err, sizeof(err), &version);
+  Serial.printf("CAL%u: %.4f V @ pH %.2f -> %s%s%s\n", point, volts, phTarget,
+                res == CONFIG_APPLIED ? "OK" : "DITOLAK",
+                err[0] ? " (" : "", err[0] ? err : "");
+  if (res != CONFIG_APPLIED) {
+    Serial.println(F("Butuh dua titik dengan selisih >= 0.05 V. Ulangi dengan buffer berbeda."));
+  }
+  printStatus();
+}
+
+void handleCommand(char* line) {
+  char cmd[16] = {0};
+  uint8_t i = 0;
+  while (line[i] && line[i] != ' ' && i < sizeof(cmd) - 1) {
+    cmd[i] = (char)toupper((unsigned char)line[i]);
+    i++;
+  }
+  const char* rest = line[i] ? line + i + 1 : "";
+
+  if (!strcmp(cmd, "HELP") || !strcmp(cmd, "?")) {
+    consolePrintHelp();
+  } else if (!strcmp(cmd, "STATUS")) {
+    printStatus();
+  } else if (!strcmp(cmd, "CFG")) {
+    Serial.printf("%s\n", configDefaultJson());
+  } else if (!strcmp(cmd, "VALVE")) {
+    char sub[8] = {0};
+    sscanf(rest, "%7s", sub);
+    for (char* c = sub; *c; c++) *c = (char)toupper((unsigned char)*c);
+    ValveCommandRequest req{};
+    snprintf(req.commandId, sizeof(req.commandId), "serial-%lu",
+             (unsigned long)millis());
+    if (!strcmp(sub, "ON")) {
+      req.type = VALVE_CMD_OPEN;
+    } else if (!strcmp(sub, "OFF")) {
+      req.type = VALVE_CMD_CLOSE;
+    } else if (!strcmp(sub, "AUTO")) {
+      req.type = VALVE_CMD_AUTO;
+    } else {
+      Serial.println(F("Format: VALVE ON|OFF|AUTO"));
+      return;
+    }
+    Serial.println(valveEnqueueCommand(req) ? "Perintah katup masuk antrean"
+                                            : "Antrean penuh");
+#if KOPI_DEV_FEATURES
+  } else if (!strcmp(cmd, "SIM")) {
+    char sub[16] = {0};
+    sscanf(rest, "%15s", sub);
+    for (char* c = sub; *c; c++) *c = (char)toupper((unsigned char)*c);
+    if (!sub[0] || !strcmp(sub, "OFF")) {
+      sensorsSetSimulatedEthanol(NAN, false);
+      valveSetSimulated(false);
+      Serial.println(F("SIM OFF: nilai alkohol kembali dari sensor nyata"));
+    } else {
+      const float mgL = atof(sub);
+      if (mgL < 0.0f || mgL > 100.0f) {
+        Serial.println(F("Format: SIM <mgL> | SIM OFF"));
+        return;
+      }
+      sensorsSetSimulatedEthanol(mgL, true);
+      valveSetSimulated(true);
+      Serial.printf("SIM ON: ethanol virtual %.2f mg/L (aktif s/d SIM OFF)\n",
+                    mgL);
+    }
+  } else if (!strcmp(cmd, "CAL1") || !strcmp(cmd, "CAL2")) {
+    handleCal(rest, cmd[3] == '1' ? 1 : 2);
+#endif
+  } else if (!strcmp(cmd, "SLOPE")) {
+    const RuntimeConfig cfg = configSnapshot();
+    if (!cfg.ph.valid) {
+      Serial.println(F("Kalibrasi pH belum valid (isi CAL1 & CAL2)"));
+      return;
+    }
+    const float dv = fabsf(cfg.ph.v1 - cfg.ph.v2);
+    Serial.printf("V1=%.4f (pH %.2f) | V2=%.4f (pH %.2f) | |dV|=%.4f V | %.4f V/pH\n",
+                  cfg.ph.v1, cfg.ph.ph1, cfg.ph.v2, cfg.ph.ph2, dv,
+                  dv / fabsf(cfg.ph.ph1 - cfg.ph.ph2));
+  } else if (cmd[0]) {
+    Serial.printf("Perintah tidak dikenal: %s\n", cmd);
+    consolePrintHelp();
+  }
+}
+
+}  // namespace
+
+void consoleBegin() {
+  Serial.setTimeout(20);
+  g_lineLen = 0;
+}
+
+void consolePoll() {
+  while (Serial.available() > 0) {
+    const char c = (char)Serial.read();
+    if (c == '\n' || c == '\r') {
+      if (g_lineLen > 0) {
+        g_line[g_lineLen] = '\0';
+        handleCommand(g_line);
+        g_lineLen = 0;
+      }
+    } else if (g_lineLen < LINE_BUF_MAX - 1) {
+      g_line[g_lineLen++] = c;
+    } else {
+      g_lineLen = 0;  // buang baris kepanjangan
+    }
+  }
+}
+
+void consolePrintHelp() {
+  Serial.println(F("--- PERINTAH ---"));
+  Serial.println(F("  STATUS            ringkasan sensor, katup, buffer, koneksi"));
+  Serial.println(F("  CFG               cetak config aktif (JSON)"));
+  Serial.println(F("  SLOPE             cek slope kalibrasi pH"));
+  Serial.println(F("  VALVE ON|OFF|AUTO uji katup (antrean yang sama dgn MQTT)"));
+#if KOPI_DEV_FEATURES
+  Serial.println(F("  SIM <mgL>|OFF     injeksi alkohol virtual (build DEV)"));
+  Serial.println(F("  CAL1 <pH>         tangkap A2 sebagai titik 1 (mis. CAL1 4.01)"));
+  Serial.println(F("  CAL2 <pH>         tangkap A2 sebagai titik 2 (mis. CAL2 6.86)"));
+  Serial.println(F("  (SIM/CAL hanya ada di build dev, lihat KOPI_DEV_FEATURES)"));
+#endif
+  Serial.println(F("  HELP              daftar ini"));
+}
+
+void consolePrintStatus() { printStatus(); }
+
+void consoleReportGap(uint32_t maxGapUs, uint32_t nowMs) {
+  Serial.printf("[LOOP] gap maks %.2f ms sejak boot (uptime %lu s, heap %lu)\n",
+                maxGapUs / 1000.0f, (unsigned long)(nowMs / 1000),
+                (unsigned long)ESP.getFreeHeap());
+}
