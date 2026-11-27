@@ -183,6 +183,21 @@ Aturan:
 > Baseline 0,259 V memberi margin **+81%** sebelum ambang buka. Otomasi
 > berbasis alkohol **aktif** dan siap diuji dengan uap alkohol nyata
 > (lihat `docs/HARDWARE.md` §7.5).
+>
+> **Tonggak 27 Nov 2026 (setelah semua perbaikan):** untuk pertama kalinya
+> keempat sensor melaporkan OK bersamaan, dan kelima field `sensors` terisi —
+> telemetry sudah sesuai penuh PRD §12.2:
+>
+> ```json
+> "sensors":{"suhu_must_c":29.33,"suhu_udara_c":28.9,
+>            "kelembaban_pct":86.1,"ph":4.93,"ethanol_mg_l":0.38}
+> "valve":{"state":"closed","mode":"auto"}
+> "sensor_ok":{"ds18b20":true,"dht22":true,"ph":true,"mq3":true}
+> ```
+>
+> Nilai `ph` 4,93 berasal dari kalibrasi contoh PRD, `ethanol_mg_l` 0,38–0,42
+> dari R0 183,1 kΩ. Selama 65 s pengamatan tidak ada event `valve.changed`
+> palsu maupun purge palsu — otomasi idle dengan benar.
 
 ### M1.3 WiFi, NTP, MQTT
 - [x] WiFi reconnect backoff 1→2→5→10→30 s
@@ -345,7 +360,7 @@ Aturan:
 > | Re-init I2C/ADS | `ADSTEST` → `[ADS] re-init I2C #1 -> OK`, sensor kembali normal |
 > | Free heap (sesi soak **31 menit**, 55 heartbeat) | **166.548 byte konstan** selama 20 menit terakhir; rentang sesi 163,1–166,7 KB (variasi saat WiFi/MQTT reconnect). Tanpa tren turun → tidak ada kebocoran |
 > | Reboot spontan | **0** selama soak 31 menit dan seluruh sesi uji lainnya |
-> | Gap loop selama soak | 11,06 ms stabil (tanpa tulis flash); satu anomali 67,62 ms sekali di awal sesi, lihat M1.1 |
+> | Gap loop selama soak | 11,06–11,85 ms stabil; dua boot berturut-turut setelah perbaikan port menunjukkan 11,08 dan 11,85 ms |
 > | Uji 24 jam penuh | **belum** — sesi tanpa re-flash terpanjang baru 31 menit |
 >
 > **Build production** `-DKOPI_DEV_FEATURES=0` diverifikasi compile bersih
