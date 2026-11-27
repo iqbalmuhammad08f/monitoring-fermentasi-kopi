@@ -1,35 +1,53 @@
 #pragma once
 
-// Salin file ini menjadi config.h lalu isi nilainya.
-// config.h TIDAK boleh di-commit (sudah masuk .gitignore).
+// ============================================================================
+//  config.h.example — salin menjadi config.h lalu isi nilainya.
+// ----------------------------------------------------------------------------
+//  config.h TIDAK boleh di-commit (sudah ada di .gitignore).
+//  Nilai pin/interval non-rahasia punya default di settings.h; blok di bawah
+//  hanya perlu diubah bila wiring atau tuning berbeda.
+// ============================================================================
 
-// ===== WiFi =====
+// ===== WiFi (ESP32 hanya 2,4 GHz) =====
 #define WIFI_SSID "isi-nama-wifi"
 #define WIFI_PASSWORD "isi-password-wifi"
 
 // ===== MQTT =====
-// Untuk development: IP laptop/host yang menjalankan Mosquitto.
+// Gunakan IP host di LAN, bukan "localhost": ESP32 bukan proses di host.
 #define MQTT_HOST "192.168.1.100"
+#ifndef MQTT_PORT
 #define MQTT_PORT 1883
-#define MQTT_USERNAME "fermenter-01"
-#define MQTT_PASSWORD "ganti-password"
+#endif
+// M2.5 akan mengaktifkan autentikasi broker. Selama allow_anonymous true,
+// biarkan kosong.
+#define MQTT_USERNAME ""
+#define MQTT_PASSWORD ""
+#ifndef DEVICE_ID
 #define DEVICE_ID "fermenter-01"
+#endif
+#ifndef MQTT_TOPIC_PREFIX
 #define MQTT_TOPIC_PREFIX "kopi/v1"
-#define MQTT_USE_TLS 0
+#endif
 
-// ===== Pin =====
-#define PIN_DHT22 15
-#define PIN_DS18B20 16
-#define PIN_VALVE 17
-#define PIN_I2C_SDA 21
-#define PIN_I2C_SCL 22
-#define PIN_LED_STATUS 2
+// ===== Pin (PRD §13.1) =====
+// Sudah punya default di settings.h; ubah hanya bila wiring berbeda.
+// #define PIN_DHT22 15
+// #define PIN_DS18B20 16
+// #define PIN_VALVE 17
+// #define PIN_I2C_SDA 21
+// #define PIN_I2C_SCL 22
+// #define PIN_LED_STATUS 2
 
 // ===== Interval =====
-#define SAMPLE_INTERVAL_MS 2000
-#define PUBLISH_INTERVAL_MS 10000
-#define HEARTBEAT_INTERVAL_MS 30000
+// #define SAMPLE_INTERVAL_MS 2000
+// #define PUBLISH_INTERVAL_MS 10000
+// #define HEARTBEAT_INTERVAL_MS 30000
+// #define VALVE_EVAL_INTERVAL_MS 1000
 
 // ===== Buffer offline =====
-// 1 jam @ 10 detik = 360 record
-#define BUFFER_CAPACITY 360
+// #define BUFFER_CAPACITY 360
+
+// ===== Build =====
+// Dev (default): aktifkan perintah serial SIM & CAL.
+// Production: -DKOPI_DEV_FEATURES=0
+// #define KOPI_DEV_FEATURES 1

@@ -1,0 +1,98 @@
+#pragma once
+
+// ============================================================================
+//  APP-CONFIG — config runtime dari NVS / MQTT (PRD §12.4)
+// ----------------------------------------------------------------------------
+//  Satu sumber kebenaran: JSON. Default = JSON bawaan, config dari broker
+//  divalidasi lalu disimpan apa adanya ke NVS. Parser hanya satu tempat.
+//
+//  Semua akses lintas task memakai configSnapshot() agar tidak ada float yang
+//  terbaca setengah jadi saat task jaringan menerapkan config baru.
+// ============================================================================
+
+#include <Arduino.h>
+#include <ArduinoJson.h>
+
+#include "settings.h"
+
+// ---------------------------------------------------------------- mode & state
+enum ValveModeId : uint8_t { VALVE_MODE_AUTO = 0, VALVE_MODE_MANUAL = 1 };
+enum ValveStateId : uint8_t { VALVE_STATE_CLOSED = 0, VALVE_STATE_OPEN = 1 };
+
+// ---------------------------------------------------------------- kalibrasi
+struct PhCalibration {
+  bool valid = false;      // dua titik lengkap & masuk akal
+  float v1 = 0.0f;
+  float ph1 = 4.01f;
+  float v2 = 0.0f;
+  float ph2 = 6.86f;
+  int64_t calibratedAtEpoch = 0;
+};
+
+struct Mq3Calibration {
+  bool r0Valid = false;    // false => otomasi alkohol NONAKTIF (PRD §12.4)
+  float r0Kohm = 0.0f;
+  float rlKohm = 10.0f;
+  float vcc = 5.0f;
+  float a = 0.4f;
+  float b = -1.43f;
+  int64_t calibratedAtEpoch = 0;
+};
+
+struct ThresholdConfig {
+  float suhuMustMin = 18.0f;
+  float suhuMustMax = 30.0f;
+  float suhuUdaraMin = 18.0f;
+  float suhuUdaraMax = 32.0f;
+  float kelembabanMin = 60.0f;
+  float kelembabanMax = 90.0f;
+  float phMin = 3.8f;
+  float phMax = 5.5f;
+  float ethanolHigh = 2.0f;
+};
+
+struct ValveConfig {
+  uint8_t mode = VALVE_MODE_AUTO;
+  float openThreshold = 1.0f;
+  float closeThreshold = 0.6f;
+  uint16_t openConfirmSamples = 3;
+  uint16_t closeConfirmSamples = 3;
+  uint16_t maxOpenS = 120;
+  uint16_t minClosedS = 60;
+  uint16_t manualOverrideMaxMin = 60;
+  bool fallbackPurgeEnabled = true;
+  uint16_t fallbackPurgeIntervalS = 600;
+  uint16_t fallbackPurgeDurationS = 30;
+};
+
+struct RuntimeConfig {
+  uint32_t version = 0;
+  uint16_t publishIntervalS = 10;
+  uint16_t heartbeatS = 30;
+  float adsVdd = 5.0f;
+  float phDividerRatio = 1.0f;
+  float mq3DividerRatio = 1.0f;
+  PhCalibration ph;
+  Mq3Calibration mq3;
+  ThresholdConfig thresholds;
+  ValveConfig valve;
+};
+
+enum ConfigApplyResult : uint8_t { CONFIG_APPLIED = 0, CONFIG_REJECTED = 1 };
+
+// ---------------------------------------------------------------- API
+void configBegin();  // muat default + NVS (dipanggil sekali di setup)
+
+RuntimeConfig configSnapshot();
+
+// Terapkan JSON config dari broker. Menulis alasan penolakan ke errOut.
+// Saat sukses, config langsung aktif (tanpa restart) dan disimpan ke NVS.
+ConfigApplyResult configApplyJson(const char* json, size_t len, char* errOut,
+                                  size_t errOutLen, uint32_t* appliedVersion);
+
+// Default PRD §10.2 dalam bentuk JSON (dipakai juga oleh oke/ack).
+const char* configDefaultJson();
+
+const char* valveModeName(uint8_t mode);
+const char* valveStateName(uint8_t state);
+uint8_t valveModeFromName(const char* name);
