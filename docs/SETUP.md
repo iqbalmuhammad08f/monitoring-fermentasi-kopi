@@ -1,0 +1,357 @@
+# SETUP — Panduan Instalasi & Menjalankan
+
+Panduan ini menjelaskan cara menyiapkan lingkungan pengembangan dari nol sampai bisa menjalankan infrastruktur, firmware, dan (setelah M2/M3) backend serta frontend.
+
+Semua perintah dijalankan dari **root repo**, kecuali disebutkan lain.
+
+---
+
+## 1. Prasyarat
+
+| Tool | Versi yang dipakai | Cek | Catatan |
+|---|---|---|---|
+| Git | 2.40+ | `git --version` | Wajib |
+| Node.js | 22 atau 24 LTS | `node --version` | Mesin ini: 24.22.3 |
+| npm | 10+ | `npm --version` | Mesin ini: 11.19.1. Pakai npm workspaces, bukan pnpm/yarn |
+| Docker Engine + Compose v2 | 24+ | `docker compose version` | Atau Podman + podman-compose |
+| Podman + podman-compose | 4+ / 1.6+ | `podman --version && podman-compose --version` | Mesin ini: Podman 6.2.0 + podman-compose 1.6.0 |
+| Arduino CLI | 1.6+ | `arduino-cli version` | Mesin ini: 1.6.0 |
+| Core ESP32 | 3.3.12 | `arduino-cli core list` | `esp32:esp32` |
+| MQTT client | bebas | `mosquitto_sub -h` | Paket `mosquitto` (Fedora) atau `mosquitto-clients` (Debian/Ubuntu), atau MQTTX/MQTT Explorer |
+| Browser | Chrome/Edge/Firefox terbaru | — | Untuk dashboard |
+
+> **Docker vs Podman.** Di mesin ini perintah `docker` diteruskan ke Podman (`podman-compose`). Perintah di dokumen ini tetap memakai `docker compose` agar portabel. Jika muncul error aneh dari podman-compose, jalankan `podman-compose` langsung.
+
+### 1.1 Install cepat (Fedora)
+
+```bash
+sudo dnf install -y git nodejs npm mosquitto
+# Docker/Podman biasanya sudah tersedia; jika belum:
+sudo dnf install -y podman podman-compose
+```
+
+### 1.2 Install Arduino CLI
+
+```bash
+# Jika belum ada
+curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | sh
+export PATH="$HOME/bin:$PATH"      # sesuaikan dengan lokasi hasil install
+arduino-cli version
+```
+
+Pastikan `arduino-cli` ada di `PATH` permanen (tambahkan ke `~/.bashrc` atau `~/.zshrc`).
+
+---
+
+## 2. Clone & struktur
+
+```bash
+git clone <url-repo> monitoring-kopi
+cd monitoring-kopi
+```
+
+Struktur yang relevan:
+
+```text
+apps/api/                 # backend NestJS (M2)
+apps/web/                 # dashboard (M3–M4)
+firmware/monitoring-kopi/ # sketch + sketch.yaml + config.h.example
+docs/                     # dokumentasi
+infra/mosquitto/          # konfigurasi broker development
+docker-compose.yml
+.env.example
+```
+
+---
+
+## 3. Environment
+
+```bash
+cp .env.example .env
+```
+
+Buka `.env` dan ganti minimal:
+
+| Variabel | Wajib diganti | Keterangan |
+|---|---|---|
+| `POSTGRES_PASSWORD` | Ya | Dipakai container dan `DATABASE_URL` |
+| `MQTT_PASSWORD` | Ya | Kredensial backend ke broker (dipakai M2) |
+| `CORS_ORIGIN` | Sesuaikan | Origin frontend |
+| `DATABASE_URL` | Ya, ikuti password | Dari host: host `localhost` |
+| `VITE_API_BASE_URL` / `VITE_WS_URL` | Sesuaikan | Untuk frontend |
+
+Aturan:
+
+- `.env` **tidak boleh** di-commit. Sudah masuk `.gitignore`.
+- Jangan menaruh secret di kode, dokumen, atau screenshot.
+- Nilai numerik di `environment:` compose ditulis sebagai string (`"3000"`) agar kompatibel dengan podman-compose.
+
+---
+
+## 4. Infrastruktur (PostgreSQL + Mosquitto)
+
+### 4.1 Jalankan
+
+```bash
+docker compose up -d
+docker compose ps
+```
+
+Yang berjalan secara default:
+
+| Service | Image | Port host | Volume |
+|---|---|---|---|
+| `postgres` | `postgres:16-alpine` | 5432 | `postgres_data` |
+| `mosquitto` | `eclipse-mosquitto:2` | 1883 | `mosquitto_data`, `mosquitto_log` |
+
+Service `api` dan `web` memakai profile `app`, jadi tidak ikut jalan sampai M2/M3:
+
+```bash
+docker compose --profile app up -d --build
+```
+
+Catatan untuk Podman di Fedora (SELinux **Enforcing**):
+
+- Image ditulis lengkap (`docker.io/library/postgres:16-alpine`) agar podman tidak meminta konfirmasi short-name registry. Tanpa ini muncul `short-name resolution enforced but cannot prompt without a TTY`.
+- Mount file konfigurasi Mosquitto memakai opsi `:ro,z` agar bisa dibaca container. Tanpa `z` muncul `Unable to open config file '/mosquitto/config/mosquitto.conf'` lalu container restart berulang.
+
+
+### 4.2 Verifikasi PostgreSQL
+
+```bash
+docker compose exec postgres psql -U kopi -d kopi -c 'select version();'
+```
+
+### 4.3 Verifikasi MQTT
+
+Terminal 1:
+
+```bash
+mosquitto_sub -h localhost -p 1883 -t 'kopi/v1/#' -v
+```
+
+Terminal 2:
+
+```bash
+mosquitto_pub -h localhost -p 1883 -t 'kopi/v1/fermenter-01/telemetry' -m '{"test":true}'
+```
+
+Pesan harus muncul di terminal 1.
+
+### 4.4 Perintah container
+
+```bash
+docker compose logs -f mosquitto     # log broker
+docker compose logs -f postgres      # log database
+docker compose restart mosquitto     # restart broker
+docker compose down                  # stop, data tetap
+docker compose down -v               # stop + hapus volume (data hilang)
+```
+
+> `down -v` menghapus database dan riwayat reading. Pakai hanya saat reset total.
+
+### 4.5 Keamanan broker (development)
+
+`infra/mosquitto/mosquitto.conf` mengizinkan anonymous **hanya untuk development**. Di M2 tambahkan:
+
+- `password_file` + `acl_file`
+- `allow_anonymous false`
+- listener TLS 8883 untuk produksi
+
+Jangan buka port 1883 ke internet.
+
+---
+
+## 5. Firmware (Arduino CLI)
+
+Firmware dikembangkan dengan Arduino IDE, tetapi build dan verifikasi di repo memakai Arduino CLI agar reproducible.
+
+### 5.1 Install core & library
+
+```bash
+arduino-cli core update-index
+arduino-cli core install esp32:esp32@3.3.12
+
+arduino-cli lib install "Adafruit ADS1X15@2.6.2"
+arduino-cli lib install "Adafruit BusIO@1.17.4"
+arduino-cli lib install "Adafruit Unified Sensor@1.1.15"
+arduino-cli lib install "DHT sensor library@1.4.7"
+arduino-cli lib install "OneWire@2.3.8"
+arduino-cli lib install "DallasTemperature@4.0.6"
+arduino-cli lib install "PubSubClient@2.8.0"
+arduino-cli lib install "ArduinoJson@7.4.2"
+```
+
+Cek:
+
+```bash
+arduino-cli core list
+arduino-cli lib list
+```
+
+### 5.2 Profil build
+
+Profil ada di `firmware/monitoring-kopi/sketch.yaml` dan mengunci board + library. Arduino CLI membaca `sketch.yaml` dari folder sketch.
+
+```bash
+arduino-cli compile --profile esp32 firmware/monitoring-kopi
+```
+
+Jika profil belum resolve library, install manual seperti langkah 5.1.
+
+### 5.3 Konfigurasi rahasia
+
+```bash
+cd firmware/monitoring-kopi
+cp config.h.example config.h
+```
+
+Isi `config.h`:
+
+- `WIFI_SSID`, `WIFI_PASSWORD`
+- `MQTT_HOST` = IP host yang menjalankan Mosquitto (bukan `localhost`)
+- `MQTT_USERNAME`, `MQTT_PASSWORD`
+- `DEVICE_ID` = `fermenter-01`
+
+`config.h` masuk `.gitignore`. Jangan commit.
+
+> Sketch yang ada sekarang masih **tes ESP32** (info chip + LED) dan belum memakai `config.h`. File ini disiapkan untuk M1.
+
+### 5.4 Upload & monitor
+
+```bash
+arduino-cli board list
+arduino-cli compile --profile esp32 firmware/monitoring-kopi
+arduino-cli upload --profile esp32 -p /dev/ttyUSB0 firmware/monitoring-kopi
+arduino-cli monitor -p /dev/ttyUSB0 -c baudrate=115200
+```
+
+Port bisa `/dev/ttyUSB0` (CP210x/CH340) atau `/dev/ttyACM0` (native USB). Hentikan monitor dengan `Ctrl+C`.
+
+### 5.5 Izin port serial
+
+```bash
+sudo usermod -aG dialout "$USER"
+# logout lalu login lagi
+```
+
+Cek grup: `groups`.
+
+### 5.6 Board di Arduino IDE
+
+- Board: **ESP32 Dev Module** (`esp32:esp32:esp32`)
+- Upload speed: 921600 (turunkan ke 115200 bila gagal)
+- Flash size: 4 MB
+- Partition: default
+
+---
+
+## 6. Backend (M2 — belum tersedia)
+
+Setelah `apps/api` dibuat:
+
+```bash
+cd apps/api
+npm install
+npx prisma migrate dev --name init
+npm run seed:demo
+npm run start:dev
+```
+
+Cek:
+
+```bash
+curl http://localhost:3000/api/health
+curl http://localhost:3000/api/overview
+```
+
+Catatan:
+
+- Backend dari host memakai `DATABASE_URL` dengan host `localhost`.
+- Dari container, host database adalah `postgres` (sudah diatur di `docker-compose.yml`).
+- Migrasi dan seed hanya dijalankan sekali di awal, lalu setiap ada perubahan schema.
+
+---
+
+## 7. Frontend (M3–M4 — belum tersedia)
+
+```bash
+cd apps/web
+npm install
+npm run dev
+```
+
+Frontend membaca `VITE_API_BASE_URL` dan `VITE_WS_URL` dari `.env` root atau `apps/web/.env.local`.
+
+---
+
+## 8. Urutan menjalankan sistem lengkap
+
+1. `cp .env.example .env` (sekali).
+2. `docker compose up -d` → PostgreSQL + Mosquitto.
+3. `cd apps/api && npm run start:dev` → backend.
+4. `cd apps/web && npm run dev` → dashboard.
+5. Nyalakan ESP32 → firmware connect WiFi → MQTT → kirim telemetry.
+6. Buka dashboard → pastikan badge **Online** dan data muncul.
+
+Saat mematikan: hentikan backend/frontend (`Ctrl+C`), lalu `docker compose down`. Data tetap tersimpan di volume.
+
+---
+
+## 9. Perintah harian
+
+| Kebutuhan | Perintah |
+|---|---|
+| Nyalakan infra | `docker compose up -d` |
+| Matikan infra | `docker compose down` |
+| Lihat status | `docker compose ps` |
+| Log broker | `docker compose logs -f mosquitto` |
+| Masuk psql | `docker compose exec postgres psql -U kopi -d kopi` |
+| Build firmware | `arduino-cli compile --profile esp32 firmware/monitoring-kopi` |
+| Upload firmware | `arduino-cli upload --profile esp32 -p /dev/ttyUSB0 firmware/monitoring-kopi` |
+| Serial monitor | `arduino-cli monitor -p /dev/ttyUSB0 -c baudrate=115200` |
+| Cek port alat | `arduino-cli board list` |
+| Test broker | `mosquitto_pub -h localhost -t test -m ok` |
+| Migrasi DB | `cd apps/api && npx prisma migrate dev` |
+| Seed demo | `cd apps/api && npm run seed:demo` |
+| Reset seed | `cd apps/api && npm run seed:reset` |
+| Test backend | `cd apps/api && npm test` |
+
+---
+
+## 10. Troubleshooting
+
+| Gejala | Kemungkinan penyebab | Solusi |
+|---|---|---|
+| `port is already allocated` (5432/1883) | Service lain memakai port | Hentikan service lain atau ubah `POSTGRES_PORT` di `.env` |
+| `podman-compose ... expected str instance, int found` | Nilai numerik di `environment:` tidak dikutip | Tulis sebagai string (`APP_PORT: "3000"`) |
+| `short-name resolution enforced but cannot prompt without a TTY` | Podman butuh nama image lengkap | Pakai `docker.io/library/<image>` di compose |
+| Mosquitto restart terus: `Unable to open config file` | SELinux memblokir mount file (`Enforcing`) | Tambahkan `:ro,z` pada volume konfigurasi |
+| `docker compose` tidak dikenal | Compose v2 belum terpasang | Install plugin Compose atau pakai `podman-compose` |
+| `permission denied /dev/ttyUSB0` | User tidak masuk grup `dialout` | `sudo usermod -aG dialout $USER`, re-login |
+| `arduino-cli board list` kosong | Driver CH340/CP210x belum ada atau kabel data rusak | Install driver, ganti kabel, cek port |
+| `Profile 'esp32' not found` | `sketch.yaml` tidak ada di folder sketch | Pastikan `firmware/monitoring-kopi/sketch.yaml` ada |
+| Compile gagal: library tidak ditemukan | Library belum terpasang | Install sesuai §5.1 atau jalankan profil |
+| Upload gagal `Failed to connect` | Board tidak masuk mode boot / port salah | Tekan BOOT saat upload, cek port, turunkan baud |
+| ESP32 reboot berulang | Catu daya kurang / brownout | Pakai adaptor 5 V ≥ 2 A, kabel pendek, cek kapasitor |
+| MQTT `Connection refused` | Broker belum siap atau host salah | `docker compose ps`, cek `MQTT_HOST` = IP host, bukan `localhost` |
+| MQTT `not authorized` | Username/password/ACL salah | Cek kredensial di `config.h` dan konfigurasi broker |
+| DHT22 `NaN` | Pull-up hilang / timing | Pasang pull-up 10k, beri jeda ≥ 2 s antar pembacaan |
+| ADS1115 tidak terdeteksi | Wiring/level shifter/alamat salah | Cek SDA/SCL, VDD, `ADDR`→GND (0x48), scan I2C |
+| pH terbaca ~6,7 saat buffer 4,0 | Konstanta lama `3.00 V` @ pH 7 | Kalibrasi 2 titik; lihat `docs/HARDWARE.md` |
+| Alkohol selalu 0 / aneh | MQ-3 belum burn-in atau R0 placeholder | Burn-in 24–48 jam, isi R0 hasil kalibrasi |
+| Dashboard tidak update | WebSocket putus | Cek log backend; frontend fallback polling 10 detik |
+
+---
+
+## 11. Referensi
+
+- [`docs/PRD.md`](PRD.md) — kebutuhan & kontrak
+- [`docs/HARDWARE.md`](HARDWARE.md) — wiring & kalibrasi
+- [`docs/CONVENTIONS.md`](CONVENTIONS.md) — aturan kode
+- [`docs/TASKS.md`](TASKS.md) — urutan pekerjaan
+- [`docs/DEMO.md`](DEMO.md) — persiapan demo
+- Arduino CLI: <https://arduino.github.io/arduino-cli/>
+- NestJS: <https://docs.nestjs.com/>
+- Prisma: <https://www.prisma.io/docs/>
+- Mosquitto: <https://mosquitto.org/man/mosquitto-conf-5.html>

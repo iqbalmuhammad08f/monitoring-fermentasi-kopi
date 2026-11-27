@@ -2,7 +2,7 @@
 
 | Field | Nilai |
 |---|---|
-| Versi | 1.0 (Simplified MVP) |
+| Versi | 1.1 (Simplified MVP + M0) |
 | Tanggal | 27 November 2026 |
 | Pemilik | Tim Backend & IoT |
 | Status | Final draft untuk implementasi |
@@ -16,6 +16,7 @@
 | 0.1 | 27 Nov 2026 | Draft awal |
 | 0.2 | 27 Nov 2026 | Temuan hardware (ADS1115 5 V, pH 2,50 V @ pH 7, MQ-3) dan deployment |
 | 1.0 | 27 Nov 2026 | Penyederhanaan: hapus login, batch, alarm, ekspor, audit; tambah panel pengaturan; buffer RAM 1 jam; satu halaman dashboard |
+| 1.1 | 27 Nov 2026 | Tambah M0 — persiapan (dokumentasi & skeleton repo); struktur monorepo |
 
 ---
 
@@ -925,6 +926,7 @@ LED onboard: cepat = connecting, lambat = online, mati = error kritis.
 
 | Milestone | Estimasi | Output |
 |---|---|---|
+| M0 — Persiapan | 1–2 hari | README, SETUP, HARDWARE, CONVENTIONS, TASKS, DEMO, `.env.example`, skeleton Compose, `sketch.yaml`, verifikasi lingkungan |
 | M1 — Firmware v1.1 | Minggu 1 | Non-blocking, WiFi/MQTT/NTP, buffer RAM, valve logic, config NVS |
 | M2 — Backend & DB | Minggu 2 | Docker Compose, schema, migrasi, ingest MQTT, REST overview/readings |
 | M3 — Real-time & kontrol | Minggu 3 | WebSocket, command/ACK, panel pengaturan, config sync |
@@ -932,12 +934,14 @@ LED onboard: cepat = connecting, lambat = online, mati = error kritis.
 
 Deliverable akhir:
 
-1. Repo backend + firmware.
+1. Repo monorepo: `apps/api`, `apps/web`, `firmware/monitoring-kopi`, `docs/`.
 2. `docker-compose.yml` + `.env.example`.
 3. OpenAPI + koleksi Bruno/Postman.
 4. Skema DB + migrasi + seed.
 5. Wiring diagram & SOP kalibrasi.
 6. Laporan pengujian & skrip demo.
+
+Dokumentasi M0 yang sudah tersedia: `README.md`, `docs/SETUP.md`, `docs/HARDWARE.md`, `docs/CONVENTIONS.md`, `docs/TASKS.md`, `docs/DEMO.md`. Rincian task M0–M4 ada di `docs/TASKS.md`.
 
 ---
 

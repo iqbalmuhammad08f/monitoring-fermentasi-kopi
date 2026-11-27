@@ -1,0 +1,236 @@
+# CONVENTIONS — Aturan Kerja & Kode
+
+Tujuan: keputusan teknis tidak diulang-ulang di setiap sesi, dan kode dari beberapa orang tetap konsisten.
+
+---
+
+## 1. Struktur repo
+
+```text
+.
+├── apps/
+│   ├── api/                     # NestJS + Prisma
+│   │   ├── src/
+│   │   │   ├── modules/         # fitur: mqtt, readings, config, valve, device
+│   │   │   ├── common/          # filter, interceptor, dto, util
+│   │   │   └── main.ts
+│   │   ├── prisma/
+│   │   │   ├── schema.prisma
+│   │   │   ├── migrations/
+│   │   │   └── seed.ts
+│   │   ├── test/
+│   │   ├── Dockerfile
+│   │   └── package.json
+│   └── web/                     # dashboard
+├── firmware/
+│   └── monitoring-kopi/
+│       ├── monitoring-kopi.ino  # entry point Arduino
+│       ├── sketch.yaml          # profil Arduino CLI
+│       ├── config.h             # rahasia (gitignored)
+│       └── config.h.example
+├── docs/
+├── infra/
+│   └── mosquitto/
+├── docker-compose.yml
+├── .env.example
+├── .gitignore
+└── README.md
+```
+
+Aturan:
+
+- Semua kode backend ada di `apps/api`. Jangan menaruh logika bisnis di `main.ts`.
+- Firmware hanya di `firmware/`. Jangan menyalin sketch ke `apps/`.
+- Dokumentasi baru masuk `docs/` dan ditautkan dari `README.md`.
+- File rahasia (`config.h`, `.env`) tidak pernah di-commit.
+
+---
+
+## 2. Naming
+
+### Umum
+
+| Jenis | Gaya | Contoh |
+|---|---|---|
+| Folder | `kebab-case` | `mqtt-ingest`, `valve-control` |
+| File TypeScript | `kebab-case` + suffix | `valve.service.ts`, `reading.dto.ts` |
+| Class | `PascalCase` | `ValveService`, `ReadingDto` |
+| Variabel/fungsi | `camelCase` | `openThreshold`, `publishConfig()` |
+| Konstanta | `SCREAMING_SNAKE_CASE` | `MAX_OPEN_SECONDS` |
+| Kolom DB | `snake_case` | `recorded_at`, `valve_state` |
+| Tabel DB | `snake_case` plural | `devices`, `readings` |
+| Topik MQTT | `kopi/v1/{device_id}/{chan}` | `kopi/v1/fermenter-01/telemetry` |
+| Endpoint REST | `kebab-case` plural | `/api/readings`, `/api/config` |
+| Event WebSocket | `resource.action` | `reading.created`, `valve.changed` |
+
+### Firmware (C++)
+
+| Jenis | Gaya | Contoh |
+|---|---|---|
+| Fungsi | `camelCase` | `readSensors()`, `evalValve()` |
+| Variabel global | `g_` prefix | `g_buffer`, `g_config` |
+| Konstanta | `SCREAMING_SNAKE_CASE` | `PIN_VALVE`, `BUFFER_CAPACITY` |
+| Struct | `PascalCase` | `SensorSample`, `ValveConfig` |
+| File | `kebab-case` | `valve-logic.h` |
+
+Nama field JSON mengikuti kontrak PRD §12.2 — jangan diganti gaya.
+
+---
+
+## 3. Git
+
+### Branch
+
+| Branch | Fungsi |
+|---|---|
+| `main` | Selalu bisa di-build |
+| `feat/<ringkas>` | Fitur baru, mis. `feat/mqtt-ingest` |
+| `fix/<ringkas>` | Perbaikan bug |
+| `docs/<ringkas>` | Dokumentasi |
+| `chore/<ringkas>` | Tooling, dependency |
+
+Satu branch = satu tujuan. Merge ke `main` setelah build/test lulus.
+
+### Commit (Conventional Commits)
+
+Format:
+
+```text
+<type>(<scope>): <ringkasan imperatif>
+
+<opsional: alasan/konteks>
+```
+
+| Type | Dipakai untuk |
+|---|---|
+| `feat` | Fitur baru |
+| `fix` | Perbaikan bug |
+| `docs` | Dokumentasi |
+| `refactor` | Perubahan struktur tanpa ubah perilaku |
+| `test` | Tes |
+| `chore` | Tooling, dependency, config |
+| `perf` | Optimasi performa |
+
+Scope yang dipakai: `api`, `web`, `firmware`, `db`, `infra`, `docs`.
+
+Contoh:
+
+```text
+feat(api): tambah ingest telemetry via MQTT
+fix(firmware): tutup katup saat sensor MQ-3 invalid
+docs(prd): kunci parameter katup default
+```
+
+Larangan:
+
+- Jangan commit `.env`, `config.h`, kunci, atau dump database.
+- Jangan mencampur refactor besar dengan fitur dalam satu commit.
+- Jangan memakai `--force` ke `main`.
+
+---
+
+## 4. TypeScript / NestJS
+
+- `strict: true` di `tsconfig`. Tidak ada `any` implisit.
+- Validasi input dengan DTO + `class-validator`.
+- Logika bisnis di service, bukan controller.
+- Satu modul per domain: `device`, `readings`, `config`, `valve`, `mqtt`.
+- Prisma adalah satu-satunya jalur akses DB. Tidak ada SQL mentah kecuali untuk query downsampling.
+- Semua waktu disimpan **UTC** (`timestamptz`); konversi ke `Asia/Jakarta` hanya di frontend.
+- Format error konsisten:
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "close_threshold harus lebih kecil dari open_threshold",
+    "details": [{ "field": "close_threshold", "issue": "must be < open_threshold" }]
+  }
+}
+```
+
+Kode error yang dipakai: `VALIDATION_ERROR`, `NOT_FOUND`, `CONFLICT`, `DEVICE_OFFLINE`, `COMMAND_TIMEOUT`, `RATE_LIMITED`, `INTERNAL_ERROR`.
+
+- Nama field API mengikuti PRD §12, jangan diterjemahkan.
+- Jangan mengembalikan stack trace ke klien.
+
+---
+
+## 5. Firmware
+
+- Tidak ada `delay()` > 20 ms di `loop()`. Gunakan scheduler `millis()`.
+- Tidak ada `String` dinamis di jalur panas; pakai buffer tetap atau `ArduinoJson` dengan `StaticJsonDocument`/`JsonDocument` sesuai versi.
+- Semua waktu dari NTP; jika belum sync, kirim `time_synced: false`.
+- Setiap publish memakai `msg_id` unik (`device_id:boot_id:seq`).
+- Logika katup hanya di firmware. Backend tidak menghitung ulang.
+- Fail-closed: setiap error tak tertangani → katup tertutup.
+- Jangan log password WiFi/MQTT.
+- Pin dan interval didefinisikan di `config.h`, bukan tersebar di `.ino`.
+
+---
+
+## 6. Database
+
+- Semua perubahan schema lewat `prisma migrate`, bukan edit manual di DB.
+- Nama migrasi deskriptif: `add_readings_index`, `add_config_status`.
+- Index wajib untuk kolom yang dipakai filter/urut: `(device_id, recorded_at desc)`, unique `(device_id, msg_id)`.
+- Retensi reading 30 hari; pembersihan lewat job terjadwal (M4).
+- Backup: `pg_dump` harian, simpan di luar volume container.
+
+---
+
+## 7. MQTT
+
+- Prefix `kopi/v1/{device_id}/`.
+- QoS 1 untuk semua pesan data; dedupe di backend via `msg_id`.
+- `config` dan `status` retained; `telemetry`, `event`, `command` tidak.
+- Payload JSON UTF-8, maksimum 4 KB.
+- Field `schema` wajib ada untuk evolusi.
+- ACL: device hanya boleh mengakses topik miliknya.
+
+---
+
+## 8. Secrets
+
+| Secret | Lokasi | Jangan |
+|---|---|---|
+| WiFi SSID/password | `firmware/monitoring-kopi/config.h` | Commit, screenshot, log |
+| MQTT password | `config.h` + `.env` | Commit |
+| DB password | `.env` | Commit, hardcode di kode |
+| CA certificate | `infra/mosquitto/certs/` (gitignored) | Commit private key |
+
+- Sediakan selalu `.example` untuk file rahasia.
+- Jika secret tidak sengaja ter-commit: ganti secret, jangan hanya hapus commit.
+- Repo ini publik? Perlakukan semua kredensial sebagai sudah bocor.
+
+---
+
+## 9. Gaya dokumentasi
+
+- Bahasa Indonesia, istilah teknis tetap Inggris bila lazim (`endpoint`, `payload`, `retained`).
+- Setiap dokumen punya judul, tujuan singkat, dan tautan ke PRD.
+- Tabel untuk keputusan/parameter; langkah bernomor untuk prosedur.
+- Kode dan nama field dalam `code`.
+- Jangan menyalin isi PRD; tautkan ke section-nya.
+- Perbarui dokumen di commit yang sama dengan perubahan kode terkait.
+
+---
+
+## 10. Decision log
+
+Catat keputusan yang mengubah arah. Tambahkan baris baru, jangan hapus yang lama.
+
+| Tanggal | Keputusan | Alasan |
+|---|---|---|
+| 2026-11-27 | Backend NestJS + Prisma + PostgreSQL 16 | Familiar, TypeScript, migrasi jelas |
+| 2026-11-27 | MQTT, 1 device, 1 batch | Skala tugas kuliah |
+| 2026-11-27 | Hapus login/batch/alarm/ekspor/audit | Fokus monitoring + katup |
+| 2026-11-27 | Logika katup di firmware | Tetap aman saat internet mati |
+| 2026-11-27 | Buffer RAM 1 jam | Simpel, cukup untuk outage demo |
+| 2026-11-27 | Tanpa tabel command; pending command di memori | 1 device, TTL 60 detik |
+| 2026-11-27 | Monorepo (apps/api, apps/web, firmware) | Satu repo untuk tugas |
+| 2026-11-27 | Firmware via Arduino IDE; build dengan Arduino CLI | Familiar + reproducible |
+| 2026-11-27 | Task tracking markdown (`docs/TASKS.md`) | Tidak butuh GitHub Issues |
+| 2026-11-27 | Downsampling saat query, tanpa tabel agregat | Volume kecil, schema simpel |
+
+Cara menambah: tambahkan baris dengan tanggal, keputusan satu kalimat, dan alasan singkat.

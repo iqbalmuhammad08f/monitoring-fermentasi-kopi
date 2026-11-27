@@ -1,0 +1,35 @@
+#pragma once
+
+// Salin file ini menjadi config.h lalu isi nilainya.
+// config.h TIDAK boleh di-commit (sudah masuk .gitignore).
+
+// ===== WiFi =====
+#define WIFI_SSID "isi-nama-wifi"
+#define WIFI_PASSWORD "isi-password-wifi"
+
+// ===== MQTT =====
+// Untuk development: IP laptop/host yang menjalankan Mosquitto.
+#define MQTT_HOST "192.168.1.100"
+#define MQTT_PORT 1883
+#define MQTT_USERNAME "fermenter-01"
+#define MQTT_PASSWORD "ganti-password"
+#define DEVICE_ID "fermenter-01"
+#define MQTT_TOPIC_PREFIX "kopi/v1"
+#define MQTT_USE_TLS 0
+
+// ===== Pin =====
+#define PIN_DHT22 15
+#define PIN_DS18B20 16
+#define PIN_VALVE 17
+#define PIN_I2C_SDA 21
+#define PIN_I2C_SCL 22
+#define PIN_LED_STATUS 2
+
+// ===== Interval =====
+#define SAMPLE_INTERVAL_MS 2000
+#define PUBLISH_INTERVAL_MS 10000
+#define HEARTBEAT_INTERVAL_MS 30000
+
+// ===== Buffer offline =====
+// 1 jam @ 10 detik = 360 record
+#define BUFFER_CAPACITY 360

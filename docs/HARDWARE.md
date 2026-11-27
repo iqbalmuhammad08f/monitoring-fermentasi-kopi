@@ -1,0 +1,343 @@
+# HARDWARE — BOM, Wiring & Kalibrasi
+
+Dokumen ini jadi acuan tunggal saat merakit dan men-debug alat. Semua nilai mengikuti [`docs/PRD.md`](PRD.md) §10 dan §13.
+
+> **Peringatan keselamatan.** Katup mengalirkan gas buang fermentasi. Jangan pernah menonaktifkan relief valve mekanis. Jika ragu, tutup katup secara manual dan cabut daya.
+
+---
+
+## 1. Bill of Materials
+
+| # | Komponen | Spesifikasi | Qty | Catatan |
+|---|---|---|---|---|
+| 1 | ESP32 DevKit V1 | 30 pin, 4 MB flash | 1 | Sudah tersedia |
+| 2 | Sensor suhu DS18B20 | Probe waterproof | 1 | Ditempel/dicelup ke must |
+| 3 | Sensor DHT22 / AM2302 | Suhu + RH | 1 | Di udara sekitar tangki |
+| 4 | Modul probe pH | Output analog 0–5 V | 1 | Butuh buffer 4,01 & 6,86 |
+| 5 | Sensor MQ-3 | Alkohol/gas | 1 | Butuh burn-in 24–48 jam |
+| 6 | ADS1115 | 16-bit ADC, I2C | 1 | VDD 5 V (lihat §4) |
+| 7 | Level shifter I2C | BSS138 4-channel | 1 | **Wajib** bila ADS VDD 5 V |
+| 8 | Modul relay 1 channel | 5 V, optocoupler, low-trigger | 1 | Menggerakkan solenoid |
+| 9 | Solenoid valve | 12 V DC, normally-closed | 1 | Katup gas buang |
+| 10 | Adaptor 12 V | ≥ 1 A | 1 | Untuk solenoid |
+| 11 | Adaptor 5 V | ≥ 2 A | 1 | Untuk ESP32 + sensor |
+| 12 | Dioda flyback | 1N4007 / 1N5819 | 1 | Paralel solenoid |
+| 13 | Resistor pull-up | 4,7 kΩ (DS18B20), 10 kΩ (DHT22) | 2 | |
+| 14 | Resistor | 10 kΩ | 1 | Pull-up relay/level bila perlu |
+| 15 | Kapasitor | 1000 µF / 16 V | 1 | Buffer catu 5 V |
+| 16 | Breadboard + jumper | — | 1 set | |
+| 17 | Larutan buffer pH | 4,01 dan 6,86 | 2 | Sekali pakai, simpan tertutup |
+| 18 | Larutan KCl | 3 M | 1 | Penyimpanan probe pH |
+| 19 | Gelas ukur / cup | 50 ml | 3 | Bilas + 2 buffer |
+
+**Alat bantu:** multimeter, solder + timah, tang potong, termometer pembanding, higrometer pembanding.
+
+---
+
+## 2. Peta pin
+
+| Fungsi | GPIO | Mode | Catatan |
+|---|---|---|---|
+| DHT22 data | 15 | Input | Pull-up 10 kΩ ke 3,3 V |
+| DS18B20 data | 16 | Input/Output | Pull-up 4,7 kΩ ke 3,3 V |
+| Relay / katup | 17 | Output | Low-trigger; default HIGH = tertutup |
+| I2C SDA | 21 | I/O | Ke ADS1115 lewat level shifter |
+| I2C SCL | 22 | I/O | Ke ADS1115 lewat level shifter |
+| LED status | 2 | Output | Onboard |
+| ADS1115 A0 | — | Analog in | Diagnostik opsional |
+| ADS1115 A1 | — | Analog in | Diagnostik opsional |
+| ADS1115 A2 | — | Analog in | **pH** (2,5–3,1 V) |
+| ADS1115 A3 | — | Analog in | **MQ-3** (0–5 V) |
+
+Alamat I2C ADS1115: `0x48` (ADDR → GND).
+
+---
+
+## 3. Diagram blok
+
+```mermaid
+flowchart TB
+    subgraph Daya["Catu Daya"]
+        P5["Adaptor 5 V / 2 A"]
+        P12["Adaptor 12 V / 1 A"]
+    end
+
+    subgraph ESP["ESP32 DevKit"]
+        G15["GPIO15"]
+        G16["GPIO16"]
+        G17["GPIO17"]
+        SDA["GPIO21 SDA"]
+        SCL["GPIO22 SCL"]
+    end
+
+    DHT["DHT22"] --> G15
+    DS["DS18B20"] --> G16
+    G17 --> RLY["Relay module"]
+    RLY --> SOL["Solenoid 12 V"]
+    P12 --> SOL
+
+    SDA --> LS["Level shifter BSS138"]
+    SCL --> LS
+    LS --> ADS["ADS1115 (VDD 5 V)"]
+    P5 --> ADS
+    PH["Modul pH"] --> ADS
+    MQ["MQ-3"] --> ADS
+    P5 --> PH
+    P5 --> MQ
+    P5 --> ESP
+    P5 --> RLY
+```
+
+---
+
+## 4. ADS1115: VDD 5 V vs 3,3 V
+
+Modul ADS1115 yang dipakai memiliki **VDD 5 V**. Ini menimbulkan dua konsekuensi:
+
+1. **Pin I2C menarik ke 5 V.** ESP32 tidak 5 V tolerant.
+2. **Range input lebih lebar**, bagus untuk MQ-3 yang bisa mendekati 5 V.
+
+### Opsi A — tetap VDD 5 V (dipakai di PRD)
+
+- Pasang **level shifter BSS138** pada SDA/SCL.
+- Sisi LV = 3,3 V (ESP32), sisi HV = 5 V (ADS).
+- Set gain `GAIN_TWOTHIRDS` (±6,144 V) agar input 5 V tidak saturasi.
+
+### Opsi B — pindahkan VDD ADS ke 3,3 V
+
+- Tanpa level shifter.
+- Input maksimum 3,3 V → **MQ-3 wajib pembagi tegangan 2:1** (dua resistor 10 kΩ).
+- Gain `GAIN_ONE` (±4,096 V).
+- pH (2,5–3,1 V) masih aman.
+
+Jangan mencampur: VDD 5 V tanpa level shifter = risiko pin ESP32 rusak.
+
+### Konfigurasi library
+
+```cpp
+ads.setGain(GAIN_TWOTHIRDS);   // Opsi A
+// ads.setGain(GAIN_ONE);      // Opsi B
+```
+
+---
+
+## 5. Wiring detail
+
+### 5.1 DHT22
+
+| DHT22 | Ke |
+|---|---|
+| VCC (pin 1) | 3,3 V |
+| DATA (pin 2) | GPIO15 + pull-up 10 kΩ ke 3,3 V |
+| NC (pin 3) | — |
+| GND (pin 4) | GND |
+
+Jeda antar pembacaan minimal 2 detik.
+
+### 5.2 DS18B20
+
+| DS18B20 | Ke |
+|---|---|
+| VDD (merah) | 3,3 V |
+| DATA (kuning) | GPIO16 + pull-up 4,7 kΩ ke 3,3 V |
+| GND (hitam) | GND |
+
+Probe waterproof dimasukkan ke must. Hindari kabel terekat ke logam panas.
+
+### 5.3 ADS1115 + level shifter
+
+| ADS1115 | Ke |
+|---|---|
+| VDD | 5 V |
+| GND | GND (common dengan ESP32) |
+| SDA | HV2 level shifter |
+| SCL | HV1 level shifter |
+| ADDR | GND (0x48) |
+| A2 | Output modul pH |
+| A3 | Output MQ-3 |
+
+| Level shifter | Ke |
+|---|---|
+| LV | 3,3 V |
+| GND (LV) | GND |
+| LV1 | GPIO22 (SCL) |
+| LV2 | GPIO21 (SDA) |
+| HV | 5 V |
+| GND (HV) | GND |
+| HV1 | ADS SCL |
+| HV2 | ADS SDA |
+
+**GND harus common** antara ESP32, ADS, sensor, dan catu 5 V.
+
+### 5.4 Modul pH
+
+| Modul pH | Ke |
+|---|---|
+| VCC | 5 V |
+| GND | GND |
+| AOUT (PO) | ADS A2 |
+| BNC | Probe pH |
+
+Output terukur **2,50 V pada pH 7** (bukan 3,00 V). Di rentang fermentasi (pH 3,8–5,5) output sekitar 2,5–3,3 V.
+
+### 5.5 MQ-3
+
+| MQ-3 | Ke |
+|---|---|
+| VCC | 5 V |
+| GND | GND |
+| AOUT | ADS A3 (langsung, gain TWOTHIRDS) |
+| DOUT | Tidak dipakai |
+
+- Heater mengonsumsi ±150 mA; beri waktu burn-in 24–48 jam.
+- Jika memakai Opsi B, tambahkan pembagi 2:1 di AOUT.
+
+### 5.6 Relay + solenoid
+
+| Relay | Ke |
+|---|---|
+| VCC | 5 V |
+| GND | GND |
+| IN | GPIO17 |
+| COM | 12 V + |
+| NO | Solenoid + |
+| Solenoid − | 12 V − (GND adaptor 12 V) |
+
+- Relay **low-trigger**: `LOW` = aktif = katup terbuka.
+- Default pin `HIGH` saat boot = katup tertutup (fail-closed).
+- **Dioda flyback** 1N4007 paralel dengan solenoid (katoda ke +12 V).
+- GND adaptor 12 V **tidak** disatukan dengan GND logika kecuali relay optocoupler memerlukannya; ikuti modul.
+
+---
+
+## 6. Kalibrasi pH (2 titik)
+
+### 6.1 Kenapa 2 titik
+
+Modul pH tidak linear sempurna dan offset-nya bergeser setelah wiring berubah. Dua titik buffer mengoreksi slope dan offset sekaligus.
+
+Rumus:
+
+```
+pH = pH1 + (V1 - V) * (pH2 - pH1) / (V1 - V2)
+```
+
+### 6.2 Persiapan
+
+1. Pastikan ADS1115 dan level shifter terpasang benar, gain `GAIN_TWOTHIRDS`.
+2. Nyalakan alat, sambungkan Serial Monitor 115200.
+3. Siapkan air suling (atau air mineral), buffer 4,01, buffer 6,86, dan tisu lembut.
+4. Jangan menuang buffer bekas kembali ke botol.
+
+### 6.3 Prosedur
+
+1. Bilas probe dengan air suling, keringkan dengan tisu.
+2. Celupkan probe ke buffer **4,01**. Aduk perlahan, tunggu 30–60 detik.
+3. Catat tegangan A2 saat stabil → **V1**. Nilai pH1 = 4,01.
+4. Bilas probe, keringkan.
+5. Celupkan ke buffer **6,86**. Tunggu 30–60 detik.
+6. Catat tegangan A2 → **V2**. Nilai pH2 = 6,86.
+7. Masukkan V1/V2 ke panel pengaturan (atau `config.h` pada M1).
+8. Uji dengan buffer pH 7 (opsional): harus terbaca 7,00 ± 0,1.
+
+Contoh (nilai tipikal, **ganti dengan hasil ukur**):
+
+| Buffer | pH | Tegangan |
+|---|---|---|
+| 4,01 | 4,01 | 3,04 V |
+| 6,86 | 6,86 | 2,53 V |
+| 7,00 | 7,00 | 2,50 V |
+
+### 6.4 Setelah kalibrasi
+
+- Simpan probe di larutan KCl 3 M, jangan biarkan kering.
+- Kalibrasi ulang setiap kali wiring/gain ADS berubah, atau tiap 2–4 minggu.
+- Jika slope di luar 0,15–0,22 V/pH, curigai probe kotor/rusak.
+
+### 6.5 Gejala & arti
+
+| Gejala | Arti |
+|---|---|
+| pH 4,0 terbaca ~6,78 | Konstanta lama `3,00 V` @ pH 7 masih dipakai |
+| Tegangan tidak berubah saat probe dicelup | Probe/BNC/AOUT bermasalah |
+| Tegangan > 3,5 V atau < 0,1 V | Di luar rentang valid → firmware kirim `null` |
+
+---
+
+## 7. Kalibrasi MQ-3 (R0)
+
+### 7.1 Dasar
+
+```
+Rs = ((Vcc - Vout) / Vout) * RL
+ratio = Rs / R0
+ethanol_mg_l = a * pow(ratio, b)
+```
+
+- `a = 0.4`, `b = -1.43` (kurva datasheet modul; verifikasi bila perlu).
+- `RL` umumnya 10 kΩ — **cek modul Anda**.
+- `R0` adalah resistansi sensor di udara referensi, bukan angka placeholder.
+
+### 7.2 Burn-in
+
+1. Beri 5 V ke VCC dan GND, biarkan heater menyala **24–48 jam** di udara bersih.
+2. Jangan kalibrasi sebelum burn-in selesai; pembacaan akan drift.
+3. Pantau arus heater ±150 mA.
+
+### 7.3 Prosedur R0
+
+1. Setelah burn-in, letakkan sensor di udara bersih (bebas alkohol/asap).
+2. Catat `Vout` rata-rata (minimal 30 sampel).
+3. Hitung `Rs` dengan `RL` modul Anda.
+4. Tentukan `R0` sesuai definisi datasheet pada konsentrasi referensi. Untuk tugas ini, gunakan `R0 = Rs` di udara bersih dan **tandai sebagai estimasi**.
+5. Isi `r0_kohm` di panel pengaturan.
+
+### 7.4 Tanda masalah
+
+| Gejala | Kemungkinan |
+|---|---|
+| `Vout` ≈ 0,016 V | Belum burn-in, heater mati, atau AOUT tidak terhubung |
+| `Vout` selalu ≈ Vcc | Sensor jenuh / short |
+| Nilai alkohol liar | `R0`/`RL` salah atau sensor tidak selektif |
+
+MQ-3 **tidak selektif**: alkohol, aseton, LPG, asap, dan kelembaban ikut memengaruhi. Dashboard wajib memberi label **estimasi**.
+
+---
+
+## 8. Keselamatan
+
+| Risiko | Mitigasi |
+|---|---|
+| Gas menumpuk | Relief valve mekanis + `max_open_s` 120 detik |
+| Katup macet terbuka | Fail-closed saat boot/error; uji 100 siklus |
+| Solenoid rusak | Dioda flyback; jangan lepas saat menyala |
+| Pin ESP32 rusak | Level shifter I2C; input analog ≤ VDD + 0,3 V |
+| Brownout saat relay aktif | Catu 5 V ≥ 2 A + kapasitor 1000 µF |
+| Korsleting 12 V | Sekring 1 A pada jalur solenoid |
+| Probe pH kering | Simpan di KCl; probe kering jadi lambat/rusak |
+
+Saat pengujian katup, arahkan outlet gas ke area berventilasi dan jauhkan dari api.
+
+---
+
+## 9. Checklist sebelum alat dinyalakan
+
+- [ ] GND ESP32, ADS, sensor, dan catu 5 V tersambung common
+- [ ] Level shifter terpasang (bila ADS VDD 5 V)
+- [ ] ADS1115 terdeteksi di `0x48`
+- [ ] Pull-up DHT22 10 kΩ dan DS18B20 4,7 kΩ terpasang
+- [ ] Dioda flyback solenoid terpasang dengan polaritas benar
+- [ ] Relay default HIGH (katup tertutup) saat ESP32 boot
+- [ ] Tidak ada pin 5 V yang menempel ke GPIO ESP32
+- [ ] Probe pH di KCl, bukan kering
+- [ ] MQ-3 sudah burn-in ≥ 24 jam
+
+---
+
+## 10. Referensi
+
+- Datasheet ADS1115 (Texas Instruments)
+- Datasheet MQ-3 (Hanwei)
+- Datasheet DHT22 / AM2302
+- Datasheet DS18B20 (Maxim)
+- [`docs/PRD.md`](PRD.md) §10 (konversi & ambang), §13 (spesifikasi firmware)

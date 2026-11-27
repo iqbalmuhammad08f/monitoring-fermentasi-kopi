@@ -1,0 +1,86 @@
+name: monitoring-kopi
+
+# Skeleton M0.
+# Default: hanya PostgreSQL + Mosquitto.
+# Setelah apps/api dan apps/web tersedia (M2/M3), jalankan:
+#   docker compose --profile app up -d --build
+
+services:
+  postgres:
+    image: docker.io/library/postgres:16-alpine
+    container_name: kopi-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-kopi}
+      POSTGRES_USER: ${POSTGRES_USER:-kopi}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      TZ: ${TZ:-Asia/Jakarta}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-kopi} -d ${POSTGRES_DB:-kopi}"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+
+  mosquitto:
+    image: docker.io/library/eclipse-mosquitto:2
+    container_name: kopi-mosquitto
+    restart: unless-stopped
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./infra/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro,z
+      - mosquitto_data:/mosquitto/data
+      - mosquitto_log:/mosquitto/log
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_pub -h 127.0.0.1 -p 1883 -t health -m ok || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 5s
+
+  api:
+    profiles: ["app"]
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    container_name: kopi-api
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      TZ: ${TZ:-Asia/Jakarta}
+      APP_PORT: "3000"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-kopi}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/${POSTGRES_DB:-kopi}?schema=public
+      MQTT_URL: mqtt://mosquitto:1883
+      MQTT_USERNAME: ${MQTT_USERNAME:-kopi-api}
+      MQTT_PASSWORD: ${MQTT_PASSWORD:-change-me}
+      MQTT_CLIENT_ID: ${MQTT_CLIENT_ID:-kopi-api}
+      MQTT_TOPIC_PREFIX: ${MQTT_TOPIC_PREFIX:-kopi/v1}
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mosquitto:
+        condition: service_healthy
+
+  web:
+    profiles: ["app"]
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile
+    container_name: kopi-web
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+
+volumes:
+  postgres_data:
+  mosquitto_data:
+  mosquitto_log:
