@@ -295,11 +295,12 @@ Aturan:
 > | `duration_s:15` | ditutup pada 15 s, `reason:"manual_timeout"` |
 > | `duration_s:300` dengan `max_open_s:120` | dipotong ke 120 s (`max_open_reached`) |
 > | `valve_auto` | mode kembali AUTO |
+> | `manual_override_max_min:1` (diuji 1 menit, bukan 60) | open manual pukul 14:41:41 → `manual_auto_expired` pukul 14:42:41 (**tepat 60 s**), mode kembali `auto`; config dikembalikan ke 60 menit setelah uji |
 > | ACK | selalu terkirim, termasuk untuk duplikat dan penolakan |
 >
-> `manual_override_max_min` (default 60 menit) belum diuji sampai habis karena
-> butuh 1 jam; logika timer sudah ada dan memakai `millis()` yang sama dengan
-> pengujian `duration_s`. Akan diverifikasi pada uji 24 jam M1.8.
+> `manual_override_max_min` diuji dengan nilai 1 menit (bukan menunggu 60
+> menit); timer terbukti tepat. Nilai default 60 menit memakai jalur kode yang
+> sama. Setelah uji, config dikembalikan ke nilai PRD.
 
 ### M1.8 Stabilitas
 - [x] Watchdog 30 s
