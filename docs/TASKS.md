@@ -97,16 +97,26 @@ Aturan:
 
 **AC:** loop tidak pernah terblokir > 20 ms; LED mengikuti state koneksi.
 
-> **Lulus 27 Nov 2026.** Gap loop terukur **maksimum 1,35 ms** selama 120 s
-> (laporan tiap 60 s), `0 iterasi > 20 ms`. Reboot/upload sebelumnya sempat
-> 23,32 ms karena `initAds()` dan tulis NVS di loop; keduanya dipindah ke task
-> core 0. Yang diukur pada firmware final:
+> **Lulus 27 Nov 2026.** Gap loop terukur **maksimum 11,03 ms** selama 390 s
+> tanpa re-flash (laporan tiap 60 s), `0 iterasi > 20 ms`. Pada kondisi tanpa
+> tulis flash sama sekali, gap **1,03–1,37 ms**. Semua sumber blokir yang
+> ditemukan saat uji sudah dihilangkan:
 >
 > | Sumber blokir | Sebelum | Sesudah |
 > |---|---|---|
-> | I2C ADS + re-init (sensor terlepas) | 23,32 ms | 1,35 ms |
-> | Tulis NVS reservasi `seq` | ~20 ms | 0 (dipindah ke task jaringan) |
-> | `DHT::read()` sensor dicabut | 77,18 ms | 0 (task sensor core 0) |
+> | `DHT::read()` saat sensor dicabut | 77,18 ms | 0 (task sensor core 0) |
+> | `initAds()` + re-init I2C saat ADS terlepas | 23,32 ms | 0 (task sensor core 0) |
+> | Tulis NVS reservasi `seq` | 23,08 ms | 11,03 ms, lalu tulis diperjarang ke ~85 menit |
+> | Loop tanpa `yield()` (~30k iterasi/detik) | membakar CPU | `yield()` per iterasi |
+>
+> **Anomali yang tercatat, tidak disembunyikan:** pada satu sesi soak 31 menit
+> (55 heartbeat), sempat tercatat `gap maks 67,62 ms` **satu kali** di awal sesi
+> dan tidak berulang selama 30 menit berikutnya; `0 reboot`. Pada sesi 7 menit
+> berikutnya angka kembali 11,06 ms. Karena nilainya identik dengan pola
+> "sekali di awal", penyebab paling mungkin adalah tumpang tindih saat skrip
+> serial membuka port dan firmware lama masih berjalan (bukan pemblokiran rutin
+> di loop). Belum bisa dipastikan tanpa probe tambahan; dicatat sebagai
+> pengamatan untuk uji 24 jam M1.8/M4.2.
 >
 > Catatan: `delay(150)` hanya ada di `setup()` (bukan jalur loop) untuk memberi
 > waktu boot serial; `DHT::read()` juga memakai `delay(1)` internal namun
@@ -150,7 +160,7 @@ Aturan:
 - [x] WiFi reconnect backoff 1→2→5→10→30 s
 - [x] NTP sync + flag `time_synced`
 - [x] MQTT connect, LWT `offline`, reconnect otomatis
-- [x] Publish `telemetry` QoS 1 dengan `msg_id` + `seq` (NVS)
+- [~] Publish `telemetry` QoS 1 dengan `msg_id` + `seq` (NVS)
 - [x] Heartbeat 30 s
 
 **AC:** broker restart → reconnect ≤ 60 s; timestamp valid setelah NTP.
@@ -167,8 +177,28 @@ Aturan:
 > | `msg_id` lintas reboot | `fermenter-01:513e38:000742` → reboot → `000759` (naik terus, NVS) |
 >
 > Perbaikan yang ditemukan saat uji: status `online` sempat terbit sebelum NTP
-> (timestamp 1970) dan backoff WiFi memotong jendela asosiasi sehingga boot
-> butuh 18 s. Keduanya sudah diperbaiki.
+> (timestamp 1970), backoff WiFi memotong jendela asosiasi sehingga boot butuh
+> 18 s (kini ~6 s), dan cabang NTP menimpa state ONLINE menjadi
+> MQTT_CONNECTING sehingga `STATUS` melaporkan status salah. Ketiganya sudah
+> diperbaiki.
+>
+> **Gap QoS — penting.** PubSubClient 2.8.0 **hanya mendukung publish QoS 0**
+> (`MQTTPUBLISH` tanpa bit QoS; tidak ada penanganan `PUBACK`). Subscribe QoS 1
+> didukung, jadi `config` dan `command` masuk sebagai QoS 1. Verifikasi broker:
+>
+> ```text
+> $ mosquitto_sub ... -F 'qos=%q' -C 2
+> qos=0 topic=kopi/v1/fermenter-01/telemetry
+> qos=0 topic=kopi/v1/fermenter-01/telemetry
+> ```
+>
+> Mitigasi yang sudah ada: `msg_id` unik + buffer replay + dedupe di backend
+> (PRD §15.2) membuat pengiriman ulang aman; ACK konfigurasi/command memakai
+> antrean yang tidak dibuang saat publish gagal. Namun **jaminan at-least-once
+> di level protokol belum ada**. Keputusan: dipertahankan untuk M1 dan dicatat
+> di [`CONVENTIONS.md`](CONVENTIONS.md) §10; peningkatan ke library QoS 1
+> (mis. `arduino-mqtt`) dijadwalkan bersama M2.3 saat backend mulai menghitung
+> metrik kehilangan data.
 
 ### M1.4 Buffer RAM
 - [x] Ring buffer 360 record
@@ -238,6 +268,10 @@ Aturan:
 > | Config valid versi 7 + kalibrasi pH | `applied` dalam < 1 s; telemetry berikutnya `config_version:7`, `ph:5.07`, `sensor_ok.ph:true` **tanpa restart** |
 > | Config purge 60 s/10 s | langsung berlaku pada siklus purge berikutnya |
 > | `r0_kohm: null` | `ethanol_mg_l` tetap `null`, purge tetap berjalan |
+> | Kalibrasi pH satu titik (`CAL1` saja) | ACK `applied` tetapi status internal "belum lengkap/valid"; `ph` tetap `null` |
+> | Kalibrasi dua titik dengan |V1−V2| < 0,05 V | `rejected`, alasan `kalibrasi pH tidak valid: |V1-V2| harus 0.05-3.0 V ...` |
+> | Kalibrasi dua titik wajar (3,040 V & 2,530 V) | `applied`; slope **0,1789 V/pH** (dalam 0,15–0,22); `ph_v` 2,9076 V → **pH 4,75** |
+> | Purge lebih lama dari `max_open_s` | `rejected`, alasan `fallback_purge.duration_s tidak boleh melebihi max_open_s` |
 >
 > NVS: config disimpan sebagai JSON hasil normalisasi; `r0_kohm` di-*round-trip*
 > sebagai `null`, sehingga setelah reboot otomasi tetap nonaktif.
@@ -280,9 +314,10 @@ Aturan:
 > |---|---|
 > | Watchdog 30 s | `[WDT] aktif 30 s`, `esp_task_wdt_reset()` tiap iterasi loop |
 > | Re-init I2C/ADS | `ADSTEST` → `[ADS] re-init I2C #1 -> OK`, sensor kembali normal |
-> | Free heap (sesi terpanjang **≈9 menit**, 550 s) | 155,4–167,5 KB; selisih boot→akhir **< 2 KB**, tanpa tren turun |
-> | Reboot spontan | **0** selama seluruh sesi uji (total ≈2 jam terakumulasi, banyak reboot manual karena re-flash) |
-> | Uji 24 jam penuh | **belum** — sesi tanpa re-flash terpanjang baru ≈9 menit |
+> | Free heap (sesi soak **31 menit**, 55 heartbeat) | **166.548 byte konstan** selama 20 menit terakhir; rentang sesi 163,1–166,7 KB (variasi saat WiFi/MQTT reconnect). Tanpa tren turun → tidak ada kebocoran |
+> | Reboot spontan | **0** selama soak 31 menit dan seluruh sesi uji lainnya |
+> | Gap loop selama soak | 11,06 ms stabil (tanpa tulis flash); satu anomali 67,62 ms sekali di awal sesi, lihat M1.1 |
+> | Uji 24 jam penuh | **belum** — sesi tanpa re-flash terpanjang baru 31 menit |
 >
 > `[~]` Uji 24 jam akan dijalankan bersamaan M4.2 (butuh alat menyala semalam).
 > Catatan: buffer RAM hilang saat reboot (PRD §13.4), jadi uji 24 jam harus

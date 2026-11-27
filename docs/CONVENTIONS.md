@@ -239,5 +239,6 @@ Catat keputusan yang mengubah arah. Tambahkan baris baru, jangan hapus yang lama
 | 2026-11-27 | `sensor_ok` mengikuti AC M1.2: `false` bila field yang dikirim `null` (termasuk karena belum terkalibrasi) | pH/MQ-3 yang belum dikalibrasi memang mengirim `null`; dashboard menampilkan "sensor error / belum terkalibrasi", bukan angka palsu |
 | 2026-11-27 | Telemetry ditahan sampai NTP sinkron; record pra-NTP menyimpan `epoch=0` dan direkonstruksi dari uptime saat replay | Tanpa ini `recorded_at` bisa `1970-01-01` dan merusak urutan data di backend |
 | 2026-11-27 | Perintah dev `ADSTEST` menambah scope kecil: memaksa bus error ADS untuk membuktikan re-init I2C | Jalur re-init tidak bisa dipicu tanpa mencabut kabel fisik di tengah uji; perintah ini hanya ada di build dev |
+| 2026-11-27 | Publish keluar (telemetry/event/status/ack) memakai **QoS 0**, menyimpang dari PRD §12.1 (QoS 1) | PubSubClient 2.8.0 tidak mendukung publish QoS 1 (hanya subscribe). Diganti library berarti mengganti 1 dari 8 library yang dikunci dan menguji ulang seluruh jalur. Mitigasi: `msg_id` unik + ring buffer + dedupe backend; ACK tidak dibuang saat publish gagal. Ditinjau ulang di M2.3 saat backend bisa mengukur data hilang |
 
 Cara menambah: tambahkan baris dengan tanggal, keputusan satu kalimat, dan alasan singkat.

@@ -2,7 +2,7 @@
 
 Sistem monitoring fermentasi kopi berbasis ESP32. Alat membaca lima besaran (suhu must, suhu udara, kelembaban, pH, dan estimasi alkohol), mengirim data lewat MQTT, lalu menampilkannya di dashboard near real-time. Satu katup gas buang dikendalikan otomatis berdasarkan bacaan MQ-3 dan bisa di-override manual dari dashboard.
 
-> **Status: M1 — firmware v1.1.** Firmware sensor + MQTT sudah berjalan di alat: telemetry 10 s sesuai PRD §12.2, buffer RAM 360 record dengan replay `oldest-first`, state machine katup AUTO/MANUAL, config & command dari MQTT, watchdog 30 s. Loop terukur **< 2 ms** (AC < 20 ms). Hasil uji per task ada di [`docs/TASKS.md`](docs/TASKS.md).
+> **Status: M1 — firmware v1.1.** Firmware sensor + MQTT sudah berjalan di alat: telemetry 10 s sesuai PRD §12.2, buffer RAM 360 record dengan replay `oldest-first`, state machine katup AUTO/MANUAL, config & command dari MQTT, watchdog 30 s. Loop terukur **11 ms** termasuk tulis flash, **1,0–1,4 ms** tanpa tulis flash (AC < 20 ms). Hasil uji per task ada di [`docs/TASKS.md`](docs/TASKS.md).
 >
 > Dua blocker hardware masih terbuka dan **tidak** menghalangi M2: **MQ-3** 0,024–0,093 V (di bawah ambang 0,05 V → otomasi alkohol nonaktif, fallback purge jalan) dan **pH** belum dikalibrasi 2 titik. **DHT22** juga regresi saat uji terakhir (gagal di sketch diagnostik juga → periksa wiring/pull-up). Detail di [`docs/HARDWARE-CHECK.md`](docs/HARDWARE-CHECK.md).
 
