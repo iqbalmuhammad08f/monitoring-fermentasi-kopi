@@ -4,7 +4,7 @@ Sistem monitoring fermentasi kopi berbasis ESP32. Alat membaca lima besaran (suh
 
 > **Status: M1 — firmware v1.1.** Firmware sensor + MQTT sudah berjalan di alat: telemetry 10 s sesuai PRD §12.2, buffer RAM 360 record dengan replay `oldest-first`, state machine katup AUTO/MANUAL, config & command dari MQTT, watchdog 30 s. Loop terukur **11 ms** termasuk tulis flash, **1,0–1,4 ms** tanpa tulis flash (AC < 20 ms). Hasil uji per task ada di [`docs/TASKS.md`](docs/TASKS.md).
 >
-> Dua blocker hardware masih terbuka dan **tidak** menghalangi M2: **MQ-3** 0,024–0,093 V (di bawah ambang 0,05 V → otomasi alkohol nonaktif, fallback purge jalan) dan **pH** belum dikalibrasi 2 titik. **DHT22** juga regresi saat uji terakhir (gagal di sketch diagnostik juga → periksa wiring/pull-up). Detail di [`docs/HARDWARE-CHECK.md`](docs/HARDWARE-CHECK.md).
+> Hardware 27 Nov 2026 malam: **DHT22** dan **MQ-3** pulih setelah **port/konektor longgar** dirapikan. MQ-3 kini 0,259 V stabil (stdev 1 mV) dan `R0 = 183,1 kΩ` (estimasi udara bersih) → `ethanol_mg_l` ≈ 0,41 mg/L, otomasi alkohol **aktif**. Sisa pekerjaan: **kalibrasi pH 2 titik** dengan buffer asli (sekarang masih memakai angka contoh PRD) dan **uji uap alkohol** untuk memverifikasi ambang nyata ([`docs/HARDWARE.md`](docs/HARDWARE.md) §7.5). Pelajaran: curigai konektor dulu sebelum menyimpulkan sensor rusak. Detail di [`docs/HARDWARE-CHECK.md`](docs/HARDWARE-CHECK.md).
 
 ## Fitur MVP
 

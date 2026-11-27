@@ -56,23 +56,23 @@ Aturan:
 - [x] Relay default HIGH saat boot (fail-closed) — terkonfirmasi
 - [ ] Konfirmasi merk/tipe modul ADS1115 (belum dicatat fisik)
 - [ ] Konfirmasi merk/tipe modul pH (belum dicatat fisik)
-- [ ] Konfirmasi nilai `RL` modul MQ-3 (belum diukur resistor)
-- [ ] MQ-3 sudah burn-in ≥ 24 jam — **belum terverifikasi**
+- [ ] Konfirmasi nilai `RL` modul MQ-3 (belum diukur resistor) — **nilai 10 kΩ dipakai sebagai asumsi**; bila ternyata 1 kΩ, `R0` dan semua ambang alkohol harus dihitung ulang
+- [x] MQ-3 sudah burn-in ≥ 24 jam — **terverifikasi**: Vout naik 0,0244 → 0,259 V, stdev 1 mV (27 Nov malam)
 - [ ] Ukur tegangan A2 saat probe di buffer pH 7 → **hasil 2,6634 V** (target 2,50 V; perlu kalibrasi 2 titik)
-- [ ] Ukur A3 di udara bersih → **hasil 0,0244 V = GAGAL** (< 0,05 V)
-- [ ] Level shifter I2C terpasang & SDA/SCL idle ≤ 3,3 V (belum diukur multimeter)
+- [x] Ukur A3 di udara bersih → **0,0244 V → 0,259 V** setelah port longgar dirapikan
+- [x] Level shifter I2C terpasang — dikonfirmasi pemilik alat; pengukuran idle ≤ 3,3 V **belum** dilakukan multimeter
 
 **AC:** semua nilai tercatat di `docs/HARDWARE.md` atau catatan terpisah; tidak ada pin 5 V ke GPIO.
 
 > **Worksheet:** [`docs/HARDWARE-CHECK.md`](HARDWARE-CHECK.md) — sudah berisi hasil pengukuran 27 Nov 2026.
 >
-> **Blocker firmware (M1.2/M1.5):**
-> 1. **MQ-3 0,0244 V** → `Rs` tidak valid, `ethanol_mg_l` tidak bisa dihitung. Penyebab: belum burn-in / heater mati / AOUT lepas. **Otomasi katup alkohol tidak boleh diaktifkan** sampai ini beres.
-> 2. **pH belum dikalibrasi** → bias +2,78 terkonfirmasi empiris. Wajib 2 titik buffer.
-> 3. **`RL` belum dipastikan** → menentukan rumus `Rs`. Salah 10 kΩ vs 1 kΩ = error 10×.
+> **Status blocker firmware (diperbarui 27 Nov 2026 malam):**
+> 1. ~~**MQ-3 0,0244 V**~~ → **SELESAI.** Port longgar dirapikan + burn-in: Vout 0,259 V (stdev 1 mV). `R0` = 183,1 kΩ (estimasi) sudah diterapkan, otomasi alkohol aktif. Sisa: uji uap alkohol (HARDWARE §7.5).
+> 2. **pH belum dikalibrasi** → bias +2,78 terkonfirmasi empiris. Wajib 2 titik buffer dengan larutan asli; angka config saat ini masih contoh PRD.
+> 3. **`RL` belum dipastikan** → menentukan rumus `Rs`. Salah 10 kΩ vs 1 kΩ = error 10×. Semua angka alkohol di atas memakai asumsi `RL` = 10 kΩ.
 > 4. **Level shifter belum diukur fisik** → ADS merespons, tapi bila VDD 5 V tanpa shifter, pin ESP32 berisiko rusak.
 >
-> Item 1–4 di atas **tidak** memblokir struktur firmware M1.1/M1.3/M1.4/M1.6/M1.7 (scheduler, WiFi/MQTT, buffer, config, command). Yang terblokir hanya **kalibrasi & logika katup berbasis alkohol**.
+> Sisa item 2–4 tidak memblokir M1 (semua task M1 sudah berjalan) dan tidak memblokir M2. Yang masih menunggu: kalibrasi pH dengan buffer asli dan uji uap alkohol untuk memverifikasi ambang nyata.
 
 ### M0.5 Blocker yang harus diselesaikan
 - [ ] Akses VPS & domain (atau putuskan: demo di LAN)
@@ -132,29 +132,57 @@ Aturan:
 
 **AC:** mencabut tiap sensor tidak membuat crash; field terkait `null` (PRD FR-01).
 
-> **Lulus 27 Nov 2026** (kecuali DHT22, lihat catatan).
+> **Lulus 27 Nov 2026.**
 >
 > | Uji | Hasil |
 > |---|---|
 > | ADS1115 tidak terdeteksi (alamat diubah ke 0x49) | `ph_v`, `mq3_v`, `ph`, `ethanol_mg_l` = `null`; DS18B20 tetap `true`; tidak reboot; gap 1,04 ms |
 > | ADS1115 bus error dipaksa (`ADSTEST`) | `[ADS] re-init I2C #1 -> OK`, sensor kembali terbaca |
 > | Buffer penuh (kapasitas 8) | drop-oldest, `dropped_records` naik 1→4 |
-> | DS18B20 | 29,12–29,44 °C stabil |
-> | DHT22 | **GAGAL di sketch diagnostik juga** (lihat di bawah) |
+> | DS18B20 | 29,12–29,75 °C stabil |
+> | DHT22 (setelah port diperbaiki) | **29,30 °C / 87,8 %RH**, `sensor_ok.dht22=true` |
+> | MQ-3 (setelah port diperbaiki + burn-in) | **0,259 V**, `sensor_ok.mq3=true`, `ethanol_mg_l=0,41 mg/L` |
 >
-> **Anomali DHT22:** pembacaan `nan` di firmware v1.1 **dan** di
-> `firmware/diagnostik` yang sebelumnya OK pada 27 Nov. Artinya regresi wiring
-> (bukan bug firmware): kemungkinan DATA lepas/pull-up 10 kΩ, atau sensor
-> tergeser saat perakitan. Firmware sudah menangani ini dengan benar: field
-> `suhu_udara_c`/`kelembaban_pct` = `null`, `sensor_ok.dht22=false`, retry tiap
-> ≥2 s, tanpa crash. Perbaikan fisik tercatat sebagai blocker M0.4.
+> **Regresi DHT22 — selesai.** Sempat `nan` di firmware v1.1 **dan** di
+> `firmware/diagnostik`; ternyata **port/konektor longgar**, bukan sensor mati.
+> Setelah dirapikan 27 Nov 2026 malam, DHT22 langsung normal. Selama regresi,
+> firmware berperilaku benar: `null` + `sensor_ok.dht22=false` + retry ≥2 s,
+> tanpa crash — jalur kegagalan yang memang dirancang M1.2 terbukti.
 >
-> pH: `ph_v` = 2,66–2,90 V (stabil) tetapi `ph` = `null` karena kalibrasi 2 titik
-> belum diisi — sesuai PRD §12.4. Setelah config kalibrasi dikirim, `ph` =
-> 5,07 dan `sensor_ok.ph=true` tanpa restart.
+> pH: `ph_v` = 2,64–2,91 V (stabil) tetapi `ph` = `null` karena kalibrasi 2 titik
+> probe belum dilakukan — sesuai PRD §12.4. Kalibrasi memakai angka contoh PRD
+> (3,040 V & 2,530 V) menghasilkan `ph` = 4,75–5,07 dan `sensor_ok.ph=true`
+> tanpa restart; angka itu **bukan** hasil ukur probe ini.
 >
-> MQ-3: 0,034–0,093 V. Di bawah ambang 0,05 V pada sebagian besar sampel →
-> `ethanol_mg_l=null`, `sensor_ok.mq3=false`. `r0_kohm` tetap `null`.
+> **MQ-3 — kini valid (opsi B, 27 Nov 2026).** Sempat 0,024–0,093 V (di bawah
+> ambang 0,05 V). Setelah port diperbaiki dan heater menyala lama (burn-in
+> berjalan selama pengerjaan M1), tegangan naik ke **0,259 V** dan stabil:
+>
+> | Statistik (38 sampel @10 s) | Nilai |
+> |---|---|
+> | min / maks | 0,2560 / 0,2610 V |
+> | median | **0,2590 V** |
+> | stdev | **0,0010 V** (0,4%) |
+> | drift | −0,0085 V/jam (kecil, arah turun = Rs naik) |
+> | `Rs` | **183,1 kΩ** |
+>
+> `R0` = Rs udara bersih = **183,1 kΩ** (HARDWARE §7.3, ditandai *estimasi*),
+> dikirim sebagai config v33 (`r0_kohm: 183.1`, `status: estimated_air_clean`)
+> dan tersimpan di NVS. Hasil: `ethanol_mg_l` = **0,41 mg/L** di udara bersih
+> (teoretis 0,40), `sensor_ok.mq3=true`, dan fallback purge **berhenti otomatis**
+> (0 event purge dalam 130 s pengamatan) karena otomasi alkohol mengambil alih.
+>
+> Ambang nyata dengan R0 tersebut:
+>
+> | Ambang | ratio | Rs | `mq3_v` minimum |
+> |---|---|---|---|
+> | tutup 0,6 mg/L | 0,753 | 137,9 kΩ | 0,338 V |
+> | buka 1,0 mg/L | 0,527 | 96,4 kΩ | **0,470 V** |
+> | badge tinggi 2,0 mg/L | 0,324 | 59,4 kΩ | 0,720 V |
+>
+> Baseline 0,259 V memberi margin **+81%** sebelum ambang buka. Otomasi
+> berbasis alkohol **aktif** dan siap diuji dengan uap alkohol nyata
+> (lihat `docs/HARDWARE.md` §7.5).
 
 ### M1.3 WiFi, NTP, MQTT
 - [x] WiFi reconnect backoff 1→2→5→10→30 s

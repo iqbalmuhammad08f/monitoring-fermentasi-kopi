@@ -302,9 +302,67 @@ ethanol_mg_l = a * pow(ratio, b)
 | `Vout` selalu ≈ Vcc | Sensor jenuh / short |
 | Nilai alkohol liar | `R0`/`RL` salah atau sensor tidak selektif |
 
-**Hasil pengukuran 27 Nov 2026 (unit ini):** `Vout` = **0,0244 V** (mean 34 sampel, stdev 0,0012 V) di udara bersih. Ini **di bawah ambang valid 0,05 V** → masuk kategori gejala pertama. Periksa heater (5 V di pin H, ±150 mA), lama burn-in, dan sambungan AOUT ke ADS A3 sebelum mengisi `r0_kohm`. Selama nilai ini belum naik, otomasi katup berbasis alkohol **tidak boleh** diaktifkan.
+**Hasil pengukuran 27 Nov 2026 (unit ini):** pembacaan pertama `Vout` = **0,0244 V** (mean 34 sampel, stdev 0,0012 V) — di bawah ambang valid 0,05 V, masuk kategori gejala pertama.
+
+**Pemulihan (27 Nov 2026, malam).** Penyebabnya **port/konektor longgar**, bukan sensor mati. Setelah dirapikan dan heater menyala lebih lama:
+
+| Statistik (38 sampel @10 s) | Nilai |
+|---|---|
+| `Vout` median | **0,2590 V** |
+| stdev | 0,0010 V (0,4%) |
+| drift | −0,0085 V/jam |
+| `Rs` | **183,1 kΩ** |
+| `R0` dipakai (estimasi udara bersih) | **183,1 kΩ** |
+
+`R0` dikirim sebagai config v33 (`r0_kohm: 183.1`, `status: estimated_air_clean`)
+dan tersimpan di NVS. `ethanol_mg_l` di udara bersih = **0,41 mg/L** (teoretis
+0,40), `sensor_ok.mq3 = true`, fallback purge berhenti otomatis.
+
+Ambang hasil kalibrasi ini:
+
+| Ambang | `mq3_v` minimum |
+|---|---|
+| tutup 0,6 mg/L | 0,338 V |
+| buka 1,0 mg/L | **0,470 V** |
+| badge tinggi 2,0 mg/L | 0,720 V |
 
 MQ-3 **tidak selektif**: alkohol, aseton, LPG, asap, dan kelembaban ikut memengaruhi. Dashboard wajib memberi label **estimasi**.
+
+### 7.5 Uji uap alkohol (verifikasi ambang nyata)
+
+Tujuan: membuktikan katup benar-benar membuka saat alkohol naik dan menutup
+saat turun — satu-satunya bagian M1.5 yang tidak bisa dibuktikan dengan injeksi
+`SIM`.
+
+**Alat:** alkohol 70% (isopropil/etanol), kapas kecil, kain/tisu, stopwatch,
+serial monitor (`python3 tools/serial-monitor.py 300`) + subscriber
+`kopi/v1/fermenter-01/event`.
+
+**Prasyarat:** `r0_kohm` terisi, `sensor_ok.mq3 = true`, katup **tertutup**,
+mode **AUTO**, dan `STATUS` menunjukkan `etOH ≈ 0,4 mg/L`.
+
+**Prosedur:**
+
+1. Catat baseline `mq3_v` selama 60 s (harus ≈ 0,26 V).
+2. Basahi kain dengan alkohol, letakkan di **kapas** — jangan meneteskan cairan
+   langsung ke sensor (heater panas bisa memercik/menyala).
+3. Dekatkan kapas ke lubang sensor, jarak **5–10 cm**. Jangan menyentuh PCB.
+4. Amati serial:
+   - `mq3_v` harus naik melewati **0,338 V** (sinyal) lalu **0,470 V** (buka).
+   - Setelah 3 agregat (≈30 s) melewati 0,470 V → event
+     `valve.changed` `closed → open`, `reason: above_open_threshold`.
+5. Jauhkan kapas. `mq3_v` harus turun di bawah **0,338 V**.
+6. Setelah 3 agregat (≈30 s) di bawah 0,338 V → event `open → closed`,
+   `reason: below_close_threshold`.
+7. Jika katup tetap terbuka → `max_open_s` 120 s akan memaksa tutup
+   (`reason: max_open_reached`). Itu **bukan** kegagalan, tetapi tanda ambang
+   terlalu rendah atau sensor kurang sensitif.
+
+**Yang dicatat:** waktu naik/turun `mq3_v`, nilai puncak, waktu tiap transisi,
+dan apakah ada osilasi (target ≤ 2 transisi/menit).
+
+**Bahaya:** jauhkan dari api; alkohol mudah terbakar. Lakukan di ruang
+berventilasi. Jangan meneteskan alkohol ke solenoid/relay.
 
 ---
 

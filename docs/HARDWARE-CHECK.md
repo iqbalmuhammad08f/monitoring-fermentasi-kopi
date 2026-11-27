@@ -19,13 +19,13 @@ Pengukuran otomatis oleh `firmware/diagnostik/diagnostik.ino`, 34 sampel @2 deti
 | Sensor | Mean | Stdev | Status |
 |---|---|---|---|
 | A2 (pH) | 2,6634 V | 0,0039 V | ⚠️ Belum dikalibrasi (bukan 2,50 V @ pH 7) |
-| A3 (MQ-3) | 0,0244 V | 0,0012 V | ❌ **GAGAL** — di bawah 0,05 V |
+| A3 (MQ-3) | 0,0244 V → **0,259 V** | 0,0012 → **0,0010 V** | ✅ Pulih 27 Nov malam (port longgar) |
 | DHT22 suhu | 28,99 °C | 0,033 °C | ✅ Stabil |
 | DHT22 RH | 86,43 % | 0,11 % | ✅ Stabil |
 | DS18B20 | 29,12 °C | 0,000 °C | ✅ Stabil |
 | ADS1115 | — | — | ✅ terdeteksi `0x48`, 1 DS18B20 terdeteksi |
 
-**Kesimpulan:** wiring I2C, DS18B20, dan DHT22 **sehat**. Dua masalah nyata teridentifikasi: **pH belum dikalibrasi** dan **MQ-3 menghasilkan tegangan di bawah ambang valid**.
+**Kesimpulan (diperbarui 27 Nov 2026 malam):** wiring I2C dan DS18B20 **sehat**. **DHT22** dan **MQ-3** sempat gagal karena **konektor longgar**; setelah dirapikan keduanya normal (DHT22 29,30 °C/87,8 %RH, MQ-3 0,259 V). Sisa satu pekerjaan: **kalibrasi pH 2 titik** dengan buffer asli.
 
 ---
 
@@ -38,11 +38,22 @@ Pengukuran otomatis oleh `firmware/diagnostik/diagnostik.ino`, 34 sampel @2 deti
 | 3 | Nilai `RL` MQ-3 | Baca resistor dekat AOUT / datasheet modul | 10 kΩ atau 1 kΩ | | ☐ | **Belum dipastikan** — ukur resistor saat daya lepas |
 | 4 | MQ-3 burn-in | Lama heater menyala 5 V | ≥ 24 jam | | ☐ | **Belum terverifikasi** |
 | 5 | Tegangan A2 @ buffer pH 7 | Probe di buffer pH 7, baca serial | 2,50 V ± 0,1 V | **2,6634 V** (mean, cell diam) | ☐ | Selisih **+0,16 V** dari 2,50 V → **wajib kalibrasi 2 titik** |
-| 6 | Tegangan A3 @ udara bersih | Udara bersih, baca serial | **> 0,05 V** | **0,0244 V** | ❌ | **GAGAL** — lihat §1.1 |
-| 7 | Level shifter I2C | Ukur SDA/SCL idle di sisi ESP32 | ≤ 3,3 V | **Belum diukur** | ☐ | ADS merespons, tapi level fisik **wajib** dicek multimeter |
+| 6 | Tegangan A3 @ udara bersih | Udara bersih, baca serial | **> 0,05 V** | **0,0244 V → 0,259 V** | ✅ | Pulih setelah **port longgar dirapikan** + burn-in; lihat §1.1 |
+| 7 | Level shifter I2C | Ukur SDA/SCL idle di sisi ESP32 | ≤ 3,3 V | **Belum diukur** | ☐ | ADS merespons, tapi level fisik **wajib** dicek multimeter. Dikonfirmasi terpasang oleh pemilik alat 27 Nov |
 | 8 | Relay default saat boot | Nyalakan ESP32, ukur IN relay | `HIGH` (katup tertutup) | **HIGH** (dikonfirmasi firmware) | ☑ | Fail-closed bekerja: `digitalWrite` sebelum `pinMode` |
 
-### 1.1 Temuan kritis: MQ-3 0,0244 V
+### 1.1 Temuan MQ-3 — SELESAI (port longgar)
+
+> **Status akhir 27 Nov 2026 malam: pulih.** `Vout` = **0,259 V** (38 sampel,
+> stdev 1,0 mV, drift −0,0085 V/jam), `Rs` = 183,1 kΩ, `R0` = 183,1 kΩ
+> (estimasi udara bersih). `ethanol_mg_l` = 0,41 mg/L, `sensor_ok.mq3 = true`.
+> Penyebabnya **konektor/port longgar**, bukan sensor mati atau heater mati.
+> Prosedur di bawah dipertahankan sebagai catatan diagnosis.
+>
+> Ringkasan pulih ada di [`docs/HARDWARE.md`](HARDWARE.md) §7.4 dan prosedur uji
+> uap alkohol di §7.5.
+
+### 1.1a Catatan diagnosis awal: MQ-3 0,0244 V
 
 Nilai ini **konsisten dengan gejala yang diprediksi PRD §13.8#8 dan HARDWARE §7.4** (kisaran 0,016 V). Artinya salah satu dari:
 
