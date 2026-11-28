@@ -2,9 +2,26 @@
 
 Sistem monitoring fermentasi kopi berbasis ESP32. Alat membaca lima besaran (suhu must, suhu udara, kelembaban, pH, dan estimasi alkohol), mengirim data lewat MQTT, lalu menampilkannya di dashboard near real-time. Satu katup gas buang dikendalikan otomatis berdasarkan bacaan MQ-3 dan bisa di-override manual dari dashboard.
 
-> **Status: M1 — firmware v1.1.** Firmware sensor + MQTT sudah berjalan di alat: telemetry 10 s sesuai PRD §12.2, buffer RAM 360 record dengan replay `oldest-first`, state machine katup AUTO/MANUAL, config & command dari MQTT, watchdog 30 s. Loop terukur **11,1 ms** stabil (AC < 20 ms), **0 iterasi > 20 ms**. Hasil uji per task ada di [`docs/TASKS.md`](docs/TASKS.md).
+> **Status: M2 — backend & database selesai.** Data dari MQTT masuk PostgreSQL
+> dan bisa dibaca lewat REST. Backend NestJS + Prisma 7 (PostgreSQL 16) berjalan
+> di `apps/api` dengan ingest `kopi/v1/+/telemetry|event|status`, dedupe
+> `(device_id, msg_id)`, REST `/api/health|overview|readings|config`, dan broker
+> ber-autentikasi (ACL per device). Bukti uji ada di [`docs/TASKS.md`](docs/TASKS.md)
+> (M2.1–M2.5).
 >
-> Hardware 27 Nov 2026 malam: **DHT22** dan **MQ-3** pulih setelah **port/konektor longgar** dirapikan. MQ-3 kini 0,259 V stabil (stdev 1 mV) dan `R0 = 183,1 kΩ` (estimasi udara bersih) → `ethanol_mg_l` ≈ 0,41 mg/L, otomasi alkohol **aktif**. **Uji uap alkohol LULUS 28 Nov 2026**: MQ-3 naik 0,234 → 0,815 V, katup buka di 1,17 mg/L dan tutup di 0,47 mg/L (terbuka 40 s, hanya 2 transisi) — otomasi alkohol terbukti di sensor nyata, bukan hanya simulasi. Sisa pekerjaan: **kalibrasi pH 2 titik** dengan buffer asli (sekarang masih memakai angka contoh PRD). Pelajaran: curigai konektor dulu sebelum menyimpulkan sensor rusak. Detail di [`docs/HARDWARE-CHECK.md`](docs/HARDWARE-CHECK.md).
+> Firmware v1.1 (M1) sudah berjalan di alat nyata: telemetry 10 s sesuai PRD
+> §12.2, buffer RAM 360 record replay `oldest-first`, state machine katup
+> AUTO/MANUAL, config & command dari MQTT, watchdog 30 s. Terukur loop
+> **11,1 ms** (AC < 20 ms), **0 iterasi > 20 ms** pada link sehat. Karena
+> publish memakai QoS 0, backend **wajib** dedupe — dan itu sudah diuji
+> (100 pesan duplikat → 100 baris unik).
+>
+> Hardware 27 Nov 2026 malam: **DHT22** dan **MQ-3** pulih setelah konektor
+> longgar dirapikan. MQ-3 0,259 V stabil, `R0 = 183,1 kΩ` (estimasi) →
+> `ethanol_mg_l` ≈ 0,41 mg/L. **Uji uap alkohol lulus 28 Nov 2026**: MQ-3 naik
+> 0,234 → 0,815 V, katup buka di 1,17 mg/L dan tutup di 0,47 mg/L. Sisa
+> pekerjaan: **kalibrasi pH 2 titik** dengan buffer asli (sekarang memakai angka
+> contoh PRD). Detail di [`docs/HARDWARE-CHECK.md`](docs/HARDWARE-CHECK.md).
 
 ## Fitur MVP
 
@@ -42,8 +59,8 @@ flowchart LR
 | Bagian | Teknologi |
 |---|---|
 | Firmware | ESP32 DevKit V1, Arduino framework, Arduino IDE / Arduino CLI |
-| Broker | Eclipse Mosquitto 2 |
-| Backend | Node.js 22/24 LTS, TypeScript, NestJS, Prisma |
+| Broker | Eclipse Mosquitto 2 (auth + ACL per device) |
+| Backend | Node.js 24, TypeScript 5.9, NestJS 12, Prisma 7.10.1 |
 | Database | PostgreSQL 16 |
 | Frontend | Menyesuaikan tim frontend (REST + WebSocket) |
 | Deployment | Docker Compose (backend, broker, DB, reverse proxy) |
@@ -68,7 +85,12 @@ flowchart LR
 │   ├── TASKS.md
 │   └── DEMO.md
 ├── infra/
-│   └── mosquitto/              # konfigurasi broker untuk development
+│   └── mosquitto/              # broker: mosquitto.conf, acl, entrypoint
+├── tools/
+│   ├── serial-monitor.py
+│   ├── verify-m2-ingest.py     # uji dedupe/validasi/LWT
+│   ├── verify-m2-broker.py     # uji ACL device
+│   └── mqtt-add-user.sh        # tambah user device/backend
 ├── docker-compose.yml
 ├── .env.example
 └── README.md
@@ -85,13 +107,14 @@ docker compose ps
 ```
 
 - PostgreSQL: `localhost:5432`
-- MQTT: `localhost:1883`
+- MQTT: `localhost:1883` (butuh user/password, lihat `docs/SETUP.md` §4.5)
 
-Uji broker:
+Uji broker (client tidak ada di host, jalankan dari container):
 
 ```bash
-mosquitto_sub -h localhost -t 'kopi/v1/#' -v
-mosquitto_pub -h localhost -t 'kopi/v1/fermenter-01/telemetry' -m '{"test":true}'
+set -a && . ./.env && set +a
+podman exec -it kopi-mosquitto mosquitto_sub -h 127.0.0.1 \
+  -u "$MQTT_USERNAME" -P "$MQTT_PASSWORD" -t 'kopi/v1/#' -v
 ```
 
 ### 2. Firmware
@@ -111,11 +134,17 @@ buffer 360 record, dan menjalankan logika katup. Perintah serial `STATUS`,
 
 > Di mesin ini `arduino-cli monitor` tidak menghasilkan output; pakai
 > `python3 tools/serial-monitor.py 30`.
+>
+> Sejak M2.5 broker ber-auth: isi `MQTT_USERNAME` (= `device_id`) dan
+> `MQTT_PASSWORD` (= `MQTT_DEVICE_PASSWORD` di `.env`) di `config.h` sebelum
+> upload, atau alat akan gagal connect.
 
 Verifikasi MQTT tanpa backend:
 
 ```bash
-podman exec kopi-mosquitto mosquitto_sub -h 127.0.0.1 -t 'kopi/v1/#' -v
+set -a && . ./.env && set +a
+podman exec kopi-mosquitto mosquitto_sub -h 127.0.0.1 \
+  -u "$MQTT_USERNAME" -P "$MQTT_PASSWORD" -t 'kopi/v1/#' -v
 ```
 
 Untuk memverifikasi wiring dan mengisi [`docs/HARDWARE-CHECK.md`](docs/HARDWARE-CHECK.md), pakai sketch diagnostik:
@@ -128,16 +157,44 @@ arduino-cli monitor -p /dev/ttyUSB0 -c baudrate=115200
 
 Perintah serial (`HELP`, `CAL1`, `CAL2`, `R0`, `GAIN`) dijelaskan di [`docs/HARDWARE-CHECK.md`](docs/HARDWARE-CHECK.md) §3.
 
-### 3. Backend & frontend
+### 3. Backend (M2)
 
-Belum tersedia. Langkah scaffold ada di [`docs/SETUP.md`](docs/SETUP.md) dan urutan pekerjaan di [`docs/TASKS.md`](docs/TASKS.md).
+```bash
+cd apps/api
+npm install
+npx prisma migrate dev        # sekali di awal
+npm run seed:demo             # 1 device + config default + 24 jam reading
+npm run start:dev             # http://localhost:3000/api
+```
+
+Cek cepat:
+
+```bash
+curl -s localhost:3000/api/health | jq
+curl -s localhost:3000/api/overview | jq '.device'
+curl -s 'localhost:3000/api/readings?interval=5m' | jq '.count'
+```
+
+Ingest berjalan otomatis: backend subscribe `kopi/v1/+/telemetry`, `+/event`,
+`+/status`. Broker menolak anonymous sejak M2.5 — kredensial ada di `.env`
+(`MQTT_USERNAME`/`MQTT_PASSWORD`). Cara menjalankan lengkap, migrasi, seed, dan
+cek database ada di [`docs/SETUP.md`](docs/SETUP.md) §6.
+
+Verifikasi:
+
+```bash
+python3 tools/verify-m2-ingest.py
+python3 tools/verify-m2-broker.py
+```
+
+> Frontend (M3) belum tersedia; `apps/web` masih kosong.
 
 ## Dokumentasi
 
 | Dokumen | Isi |
 |---|---|
 | [`docs/PRD.md`](docs/PRD.md) | Kebutuhan produk, arsitektur, kontrak API/MQTT, aturan katup |
-| [`docs/SETUP.md`](docs/SETUP.md) | Prasyarat, instalasi, perintah harian, troubleshooting |
+| [`docs/SETUP.md`](docs/SETUP.md) | Prasyarat, instalasi, backend M2, MQTT auth, troubleshooting |
 | [`docs/HARDWARE.md`](docs/HARDWARE.md) | BOM, wiring, ADS1115, kalibrasi pH & MQ-3, keselamatan |
 | [`docs/HARDWARE-CHECK.md`](docs/HARDWARE-CHECK.md) | Worksheet verifikasi M0.4 + hasil ukur 27 Nov 2026 + panduan firmware diagnostik |
 | [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md) | Struktur, naming, branch, commit, secrets, decision log |
@@ -150,6 +207,8 @@ Dashboard **tanpa login**. Siapa pun yang bisa membuka URL dapat melihat data, m
 
 - Jalankan di LAN saat pengembangan.
 - Jangan ekspos port backend/MQTT langsung ke internet.
+- Broker sudah menolak anonymous (M2.5); ACL membatasi device ke topiknya sendiri.
+  `infra/mosquitto/passwd` dan semua `.env` tidak pernah di-commit.
 - Untuk demo publik, pasang **Basic Auth di reverse proxy** (Caddy/Nginx) dan gunakan MQTT TLS.
 
 ## Konteks

@@ -498,13 +498,18 @@ Aturan:
 > | `\dt` | `devices`, `readings`, `_prisma_migrations` |
 > | Index | `readings_device_id_recorded_at_idx` (`device_id, recorded_at DESC`), `readings_device_id_msg_id_key` UNIQUE, `devices_device_id_key` UNIQUE |
 > | `npm run seed:demo` (kosong) | **8640** reading (24 jam @10 s) dalam **4,6 s** (AC < 30 s) |
-> | `npm run seed:clean` (setelah ada data) | tidak menambah apa pun, keluar 0,25 s |
+> | `npm run seed:demo` lagi (setelah ada data) | tidak menambah apa pun, keluar 0,25 s |
 > | `npm run seed:reset` | 8640 dihapus + 8640 dimasukkan, **4,6 s** |
 > | Isi data | 60 record `buffered=true` (outage 10 menit), 72 `suhu_udara_c` null, 36 `ph` null (sengaja, uji gap grafik) |
 > | Duplikat | `count(*) = count(distinct (device_id,msg_id)) = 8640` |
 >
 > Nominal seed: kurva suhu/pH/alkohol sintetis dengan 5 jendela katup terbuka.
 > Status katup di seed adalah fixture jadwal manual, bukan hasil state machine.
+> Catatan perilaku: seed mengisi `last_seen_at` dengan waktu record terakhir, jadi
+> badge `online` hanya bertahan 30 detik setelah seed (sesuai PRD §10.5). Itu
+> benar, bukan bug: tanpa data baru alat memang harus tampil offline. Untuk demo
+> panjang, jalankan ulang `npm run seed:reset` atau kirim telemetry.
+>
 > Tabel `readings` menambah kolom `seq` (bigint, nullable) dan `devices` memakai
 > enum `device_status` / `config_status` di DB; keduanya di luar daftar minimum
 > PRD §11.2 tetapi dibutuhkan (`seq` untuk rekonsiliasi celah nomor, enum agar
@@ -590,12 +595,53 @@ Aturan:
 > (bukan 0), sehingga grafik menggambar gap.
 
 ### M2.5 Broker security
-- [ ] `password_file` + `acl_file`
-- [ ] `allow_anonymous false`
-- [ ] User device hanya topik miliknya
-- [ ] Dokumentasikan cara tambah user
+- [x] `password_file` + `acl_file`
+- [x] `allow_anonymous false`
+- [x] User device hanya topik miliknya
+- [x] Dokumentasikan cara tambah user
+- [~] Firmware `config.h` diisi kredensial + reflash ESP32 (diblokir: alat tidak terpasang)
 
 **AC:** device tidak bisa subscribe topik device lain.
+
+> **Lulus 28 Nov 2026 16:50 WIB untuk semua bagian yang bisa diuji.**
+> Dibuktikan dengan `python3 tools/verify-m2-broker.py` (9/9 OK).
+>
+> | Uji | Hasil |
+> |---|---|
+> | Anonymous | `Connection Refused: not authorised` |
+> | Password salah | `Connection Refused: not authorised` |
+> | Device baca `config` sendiri | diterima |
+> | **Device baca `config` device lain** | **tidak diterima (kosong)** |
+> | Device wildcard `kopi/v1/#` | hanya menerima topik miliknya; `RAHASIA-LAIN` tidak bocor |
+> | Device publish `config` sendiri | ditolak (tidak sampai subscriber) |
+> | Backend publish `telemetry` | ditolak |
+> | Backend tulis `command` | diterima device |
+> | Backend baca `telemetry` | diterima |
+> | Backend healthcheck container | healthy dengan kredensial |
+> | Container API profile `app` | build sukses, `migrate deploy` jalan, ingest `fermenter-01:docker:1` tersimpan |
+> | Backend setelah broker ber-auth | `mqtt.state=connected`, ingest telemetry normal |
+>
+> **Belum dikerjakan (bukan blocker kode):** langkah 4 urutan M2.5 — mengisi
+> `MQTT_USERNAME`/`MQTT_PASSWORD` di `firmware/monitoring-kopi/config.h` lalu
+> reflash. Pada sesi ini **alat tidak terpasang**: `/dev/ttyUSB0` tidak ada,
+> MAC ESP32 tidak ada di tabel ARP, dan tidak ada telemetry/heartbeat masuk.
+> `config.h` lokal **sudah diisi** (gitignored) dengan user `fermenter-01`, jadi
+> begitu alat dicolok cukup compile + upload, tanpa mengedit apa pun. Retained
+> `config` palsu dari uji ACL sudah dihapus agar alat tidak menerima config
+> versi 900 saat reconnect.
+>
+> Catatan implementasi:
+> - Entrypoint broker membuat `passwd` dari `.env` **hanya bila file belum
+>   ada**. User tambahan tidak hilang saat restart. ACL di-commit; passwd
+>   gitignored.
+> - ACL memakai `pattern` + `%u`, jadi username device WAJIB sama dengan
+>   `device_id`. Menambah device kedua = satu perintah
+>   `tools/mqtt-add-user.sh <device_id>`.
+> - `mosquitto_pub` QoS 0 tetap exit 0 walau ACL menolak. Semua uji penolakan
+>   diverifikasi lewat subscriber; ini dicatat di SETUP §4.6 agar tidak
+>   menyesatkan.
+> - Healthcheck container ikut ber-auth (topik `kopi/v1/_health`), karena
+>   `allow_anonymous false` membuat healthcheck lama gagal terus.
 
 ---
 

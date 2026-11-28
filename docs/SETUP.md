@@ -205,15 +205,52 @@ docker compose down -v               # stop + hapus volume (data hilang)
 
 > `down -v` menghapus database dan riwayat reading. Pakai hanya saat reset total.
 
-### 4.5 Keamanan broker (development)
+### 4.5 Keamanan broker (M2.5 — aktif)
 
-`infra/mosquitto/mosquitto.conf` mengizinkan anonymous **hanya untuk development**. Di M2 tambahkan:
+Sejak M2.5 broker **menolak koneksi anonymous**. Konfigurasi di
+`infra/mosquitto/mosquitto.conf`:
 
-- `password_file` + `acl_file`
 - `allow_anonymous false`
-- listener TLS 8883 untuk produksi
+- `password_file /mosquitto/config/passwd`
+- `acl_file /mosquitto/config/acl`
 
-Jangan buka port 1883 ke internet.
+Dua user dibuat:
+
+| User | Hak |
+|---|---|
+| `kopi-api` (backend) | baca `kopi/v1/+/telemetry`, `+/event`, `+/status`, `+/config/ack`, `+/command/ack`; tulis `+/config`, `+/command` |
+| `<device_id>` (mis. `fermenter-01`) | baca `kopi/v1/<device_id>/config` dan `/command`; tulis `telemetry`, `event`, `status`, `config/ack`, `command/ack` |
+
+Backend **tidak bisa** memalsukan telemetry, dan device **tidak bisa** menulis
+config-nya sendiri. Wildcard `kopi/v1/#` dari device tetap tidak membocorkan
+topik device lain karena Mosquitto memfilter per pesan.
+
+`MOSQUITTO_PASSWORD` dan `MQTT_DEVICE_PASSWORD` di `.env` dipakai entrypoint
+broker untuk membuat `passwd` **saat file belum ada**. File itu tidak di-commit
+(`.gitignore`), dan setelah ada tidak pernah ditimpa — user tambahan aman.
+
+Jangan buka port 1883 ke internet. TLS 8883 baru dipakai bila demo keluar LAN (M4.3).
+
+### 4.6 Menambah / mengganti user MQTT
+
+```bash
+# User device baru (username WAJIB sama dengan device_id di firmware)
+tools/mqtt-add-user.sh fermenter-02
+
+# Ganti password user yang sudah ada (tanpa argumen password = acak)
+tools/mqtt-add-user.sh kopi-api
+```
+
+Script menulis ke `infra/mosquitto/passwd` di dalam container dan mencetak
+password sekali bila dibuat acak. Setelah itu:
+
+- **device**: salin username/password ke `firmware/monitoring-kopi/config.h`
+  (`MQTT_USERNAME`, `MQTT_PASSWORD`), lalu compile + upload. Jangan commit `config.h`.
+- **backend**: sesuaikan `MQTT_USERNAME`/`MQTT_PASSWORD` di `.env`, restart API.
+
+> `mosquitto_pub` QoS 0 tetap keluar kode 0 walau ACL menolak — verifikasi
+> penolakan harus lewat subscriber, bukan exit code. Gunakan
+> `python3 tools/verify-m2-broker.py` untuk memeriksa seluruh aturan.
 
 ---
 
@@ -390,30 +427,83 @@ Cek grup: `groups`.
 
 ---
 
-## 6. Backend (M2 — belum tersedia)
+## 6. Backend (M2 — tersedia)
 
-Setelah `apps/api` dibuat:
+### 6.1 Menjalankan dari host (mode dev)
 
 ```bash
 cd apps/api
-npm install
-npx prisma migrate dev --name init
-npm run seed:demo
-npm run start:dev
+npm install                      # postinstall menjalankan `prisma generate`
+npx prisma migrate dev           # sekali di awal / setelah schema berubah
+npm run seed:demo                # 1 device + config default + 24 jam reading
+npm run start:dev                # watch mode, port 3000
 ```
 
 Cek:
 
 ```bash
-curl http://localhost:3000/api/health
-curl http://localhost:3000/api/overview
+curl -s localhost:3000/api/health | jq
+curl -s localhost:3000/api/overview | jq '.device'
+curl -s 'localhost:3000/api/readings?interval=5m&from=2026-11-27T00:00:00Z' | jq '.count'
+curl -s localhost:3000/api/config | jq '.version'
 ```
 
 Catatan:
 
-- Backend dari host memakai `DATABASE_URL` dengan host `localhost`.
-- Dari container, host database adalah `postgres` (sudah diatur di `docker-compose.yml`).
-- Migrasi dan seed hanya dijalankan sekali di awal, lalu setiap ada perubahan schema.
+- `DATABASE_URL` untuk host memakai `localhost` (dari `.env` root; `apps/api`
+  membaca `.env` sendiri lebih dulu, lalu `.env` root).
+- Prisma **7.10.1** (CLI dan client harus sama). URL koneksi ada di
+  `apps/api/prisma.config.ts`, bukan `schema.prisma`, dan client memakai
+  driver adapter `@prisma/adapter-pg`.
+- Koneksi DB dipaksa UTC (`-c timezone=UTC`). Tanpa itu `@prisma/adapter-pg`
+  menggeser `timestamptz` sebesar offset zona server.
+- Backend butuh kredensial MQTT (`MQTT_USERNAME`/`MQTT_PASSWORD` di `.env`).
+  Tanpa kredensial, broker menolak dan `GET /api/health` menampilkan
+  `mqtt.state` bukan `connected` (API tetap hidup).
+
+### 6.2 Perintah database
+
+| Kebutuhan | Perintah |
+|---|---|
+| Migrasi (dev) | `cd apps/api && npx prisma migrate dev` |
+| Migrasi (deploy) | `cd apps/api && npx prisma migrate deploy` |
+| Seed demo | `cd apps/api && npm run seed:demo` |
+| Reset + seed ulang | `cd apps/api && npm run seed:reset` |
+| Lihat isi tabel | `docker compose exec postgres psql -U kopi -d kopi -c '\dt'` |
+| Jumlah reading | `docker compose exec postgres psql -U kopi -d kopi -c 'select count(*) from readings;'` |
+| Reading terbaru | `docker compose exec postgres psql -U kopi -d kopi -c 'select seq, recorded_at, ph, ethanol_mg_l, buffered from readings order by recorded_at desc limit 5;'` |
+| Prisma Studio | `cd apps/api && npx prisma studio` |
+
+`seed:demo` **tidak** menimpa database yang sudah berisi data alat nyata; ia
+melewati diri sendiri. Pakai `seed:reset` bila memang ingin mengganti dengan
+data demo (data device dihapus).
+
+### 6.3 Menjalankan lewat Docker (profile `app`)
+
+```bash
+docker compose --profile app up -d --build
+curl -s localhost:3000/api/health
+```
+
+Container menjalankan `prisma migrate deploy` sebelum start, memakai host
+database `postgres` dan broker `mosquitto` (lihat `docker-compose.yml`).
+
+### 6.4 Verifikasi ingest & keamanan broker
+
+```bash
+python3 tools/verify-m2-ingest.py    # dedupe 100 pesan, invalid payload, null, LWT
+python3 tools/verify-m2-broker.py    # ACL: device tidak bisa akses topik device lain
+```
+
+### 6.5 Format error & waktu
+
+Semua error berbentuk:
+
+```json
+{ "error": { "code": "VALIDATION_ERROR", "message": "...", "details": [{"field": "...", "issue": "..."}] } }
+```
+
+Semua waktu ISO-8601 UTC. Konversi ke `Asia/Jakarta` hanya di frontend.
 
 ---
 
@@ -431,8 +521,10 @@ Frontend membaca `VITE_API_BASE_URL` dan `VITE_WS_URL` dari `.env` root atau `ap
 
 ## 8. Urutan menjalankan sistem lengkap
 
-1. `cp .env.example .env` (sekali).
-2. `docker compose up -d` → PostgreSQL + Mosquitto.
+1. `cp .env.example .env` (sekali). Isi `POSTGRES_PASSWORD`, `MQTT_PASSWORD`,
+   dan `MQTT_DEVICE_PASSWORD`.
+2. `docker compose up -d` → PostgreSQL + Mosquitto. Entrypoint broker membuat
+   `passwd` dari `.env` pada start pertama (user `kopi-api` + device).
 3. `cd apps/api && npm run start:dev` → backend.
 4. `cd apps/web && npm run dev` → dashboard.
 5. Nyalakan ESP32 → firmware connect WiFi → MQTT → kirim telemetry.
@@ -454,14 +546,17 @@ Saat mematikan: hentikan backend/frontend (`Ctrl+C`), lalu `docker compose down`
 | Build firmware | `arduino-cli compile --profile esp32 --build-path /tmp/kopi-m1 firmware/monitoring-kopi` |
 | Upload firmware | `arduino-cli upload --profile esp32 --build-path /tmp/kopi-m1 -p /dev/ttyUSB0 firmware/monitoring-kopi` |
 | Serial (mesin ini) | `python3 tools/serial-monitor.py 30` |
-| Lihat topik MQTT | `podman exec kopi-mosquitto mosquitto_sub -h 127.0.0.1 -t 'kopi/v1/#' -v` |
+| Lihat topik MQTT | `set -a && . ./.env && set +a && podman exec kopi-mosquitto mosquitto_sub -h 127.0.0.1 -u "$MQTT_USERNAME" -P "$MQTT_PASSWORD" -t 'kopi/v1/#' -v` |
 | Serial monitor | `arduino-cli monitor -p /dev/ttyUSB0 -c baudrate=115200` |
 | Cek port alat | `arduino-cli board list` |
-| Test broker | `mosquitto_pub -h localhost -t test -m ok` |
+| Test broker | `set -a && . ./.env && set +a && podman exec kopi-mosquitto mosquitto_pub -h 127.0.0.1 -u "$MQTT_USERNAME" -P "$MQTT_PASSWORD" -t 'kopi/v1/_health' -m ok -q 1` |
 | Migrasi DB | `cd apps/api && npx prisma migrate dev` |
 | Seed demo | `cd apps/api && npm run seed:demo` |
 | Reset seed | `cd apps/api && npm run seed:reset` |
-| Test backend | `cd apps/api && npm test` |
+| Typecheck backend | `cd apps/api && npm run typecheck` |
+| Build backend | `cd apps/api && npm run build` |
+| Verifikasi ingest | `python3 tools/verify-m2-ingest.py` |
+| Verifikasi ACL broker | `python3 tools/verify-m2-broker.py` |
 
 ---
 

@@ -2,26 +2,27 @@
 
 # =============================================================================
 # apps/api — multi-stage build
-#   stage deps    : install semua dependency (termasuk dev, untuk build & migrate)
-#   stage build   : generate Prisma Client + compile NestJS
-#   stage runtime : hanya artefak hasil build + dependency runtime
+#   deps    : dependency produksi + dev (butuh schema untuk `prisma generate`)
+#   build   : generate Prisma Client + compile NestJS, lalu buang devDeps
+#   runtime : artefak build + dependency runtime + Prisma CLI untuk migrasi
 # =============================================================================
 
 FROM docker.io/library/node:24-bookworm-slim AS deps
 WORKDIR /app
 ENV npm_config_update_notifier=false
-COPY package.json package-lock.json ./
+# Schema & config Prisma perlu ada SEBELUM `npm ci` karena script postinstall
+# menjalankan `prisma generate`. Tanpa ini, `npm ci` gagal di image build.
+COPY package.json package-lock.json prisma.config.ts ./
+COPY prisma/schema.prisma ./prisma/schema.prisma
+# prisma.config.ts membaca DATABASE_URL; nilai dummy cukup untuk generate.
+ENV DATABASE_URL="postgresql://placeholder:placeholder@localhost:5432/placeholder?schema=public"
 RUN npm ci
 
 FROM deps AS build
 WORKDIR /app
-COPY prisma ./prisma
-COPY prisma.config.ts tsconfig.json tsconfig.build.json nest-cli.json ./
+COPY tsconfig.json tsconfig.build.json nest-cli.json ./
 COPY src ./src
-# Prisma 7 membutuhkan DATABASE_URL saat generate? Tidak — hanya schema.
-# Nilai dummy dipakai agar prisma.config.ts tidak melempar error saat load.
-ENV DATABASE_URL="postgresql://placeholder:placeholder@localhost:5432/placeholder?schema=public"
-RUN npx prisma generate && npm run build && npm prune --omit=dev
+RUN npm run build && npm prune --omit=dev
 
 FROM docker.io/library/node:24-bookworm-slim AS runtime
 WORKDIR /app
@@ -37,5 +38,5 @@ COPY --from=build /app/prisma ./prisma
 COPY --from=build /app/prisma.config.ts ./prisma.config.ts
 COPY --from=build /app/package.json ./package.json
 
-# Jalankan migrasi yang sudah ada lalu start. `migrate deploy` idempoten.
+# `prisma` ada di dependencies agar `migrate deploy` bisa jalan di runtime.
 CMD ["sh", "-c", "npx prisma migrate deploy && node dist/main.js"]

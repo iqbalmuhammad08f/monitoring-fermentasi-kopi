@@ -8,6 +8,9 @@ build/
 coverage/
 *.tsbuildinfo
 
+# MQTT password file (dibuat dari .env atau tools/mqtt-add-user.sh)
+infra/mosquitto/passwd
+
 # Environment & secrets
 .env
 .env.*

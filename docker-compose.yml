@@ -29,14 +29,31 @@ services:
     image: docker.io/library/eclipse-mosquitto:2
     container_name: kopi-mosquitto
     restart: unless-stopped
+    # Entrypoint membuat passwd dari .env bila belum ada, lalu menjalankan
+    # mosquitto. ACL wajib ada (di-commit) agar device terisolasi.
+    entrypoint: ["/mosquitto/entrypoint/docker-entrypoint.sh"]
+    command: ["mosquitto", "-c", "/mosquitto/config/mosquitto.conf"]
+    environment:
+      MQTT_API_USER: ${MQTT_USERNAME:-kopi-api}
+      MQTT_API_PASSWORD: ${MQTT_PASSWORD:-change-me}
+      MQTT_DEVICE_ID: ${DEVICE_ID:-fermenter-01}
+      MQTT_DEVICE_PASSWORD: ${MQTT_DEVICE_PASSWORD:-}
     ports:
       - "1883:1883"
     volumes:
       - ./infra/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro,z
+      - ./infra/mosquitto/acl:/mosquitto/config/acl:ro,z
+      - ./infra/mosquitto/docker-entrypoint.sh:/mosquitto/entrypoint/docker-entrypoint.sh:ro,z
       - mosquitto_data:/mosquitto/data
       - mosquitto_log:/mosquitto/log
     healthcheck:
-      test: ["CMD-SHELL", "mosquitto_pub -h 127.0.0.1 -p 1883 -t health -m ok || exit 1"]
+      # Broker menolak anonymous, jadi healthcheck harus ikut kredensial API.
+      test:
+        - CMD-SHELL
+        - >-
+          mosquitto_pub -h 127.0.0.1 -p 1883
+          -u "$${MQTT_API_USER}" -P "$${MQTT_API_PASSWORD}"
+          -t 'kopi/v1/_health' -m ok -q 1 || exit 1
       interval: 15s
       timeout: 5s
       start_period: 5s

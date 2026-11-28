@@ -10,8 +10,9 @@ Mengirim:
   6. record replay lama (recorded_at kemarin) untuk memastikan last_seen_at
      tidak mundur
 
-Prasyarat: container kopi-mosquitto & kopi-postgres hidup, backend jalan,
-broker masih anonymous (M2.5 belum dijalankan).
+Prasyarat: container kopi-mosquitto & kopi-postgres hidup, backend jalan, dan
+kredensial MQTT device (username = DEVICE_ID, password = MQTT_DEVICE_PASSWORD)
+ada di .env. Sejak M2.5 broker menolak anonymous.
 
 Pemakaian (dari root repo):
     python3 tools/verify-m2-ingest.py
@@ -28,9 +29,7 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TOPIC = "kopi/v1/fermenter-01"
 RUN_ID = f"verify{int(time.time())}"
-DEVICE = "fermenter-01"
 
 
 def env() -> dict[str, str]:
@@ -46,11 +45,18 @@ def env() -> dict[str, str]:
 
 
 ENV = env()
+DEVICE = ENV.get("DEVICE_ID", "fermenter-01")
+TOPIC = f"kopi/v1/{DEVICE}"
+
+
+def _auth_args() -> list[str]:
+    """Kredensial device: identitas yang dipakai alat nyata."""
+    return ["-u", DEVICE, "-P", ENV["MQTT_DEVICE_PASSWORD"]]
 
 
 def mqtt_publish(topic: str, payload: str) -> None:
     result = subprocess.run(
-        ["podman", "exec", "kopi-mosquitto", "mosquitto_pub", "-h", "127.0.0.1", "-t", topic, "-m", payload],
+        ["podman", "exec", "kopi-mosquitto", "mosquitto_pub", "-h", "127.0.0.1", *_auth_args(), "-t", topic, "-m", payload, "-q", "1"],
         capture_output=True,
         text=True,
     )
@@ -60,7 +66,7 @@ def mqtt_publish(topic: str, payload: str) -> None:
 
 def mqtt_publish_many(topic: str, payloads: list[str]) -> None:
     result = subprocess.run(
-        ["podman", "exec", "-i", "kopi-mosquitto", "mosquitto_pub", "-h", "127.0.0.1", "-t", topic, "-l"],
+        ["podman", "exec", "-i", "kopi-mosquitto", "mosquitto_pub", "-h", "127.0.0.1", *_auth_args(), "-t", topic, "-l", "-q", "1"],
         input="\n".join(payloads),
         capture_output=True,
         text=True,

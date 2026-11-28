@@ -1,0 +1,40 @@
+# =============================================================================
+#  ACL Mosquitto (M2.5)
+# -----------------------------------------------------------------------------
+#  Yang ditegakkan:
+#    - device hanya boleh PUBLISH telemetry/event/status/config-ack/command-ack
+#      miliknya, dan hanya boleh SUBSCRIBE config/command miliknya;
+#    - backend (`kopi-api`) hanya boleh MEMBACA data dari device dan MENULIS
+#      config/command — tidak bisa memalsukan telemetry;
+#    - user lain tidak mendapat topik apa pun (default deny).
+#
+#  Catatan: `mosquitto_pub` dengan QoS 0 tetap keluar rc=0 walau ACL menolak.
+#  Verifikasi penolakan harus lewat subscriber, bukan exit code.
+#
+#  Catatan wildcard: Mosquitto memfilter PER PESAN. Device yang subscribe
+#  `kopi/v1/#` tidak menerima pesan device lain; broker hanya mengirim topik
+#  yang lolos ACL. Diuji di M2.5.
+# =============================================================================
+
+# ---- Backend ---------------------------------------------------------------
+user kopi-api
+topic read kopi/v1/+/telemetry
+topic read kopi/v1/+/event
+topic read kopi/v1/+/status
+topic read kopi/v1/+/config/ack
+topic read kopi/v1/+/command/ack
+topic write kopi/v1/+/config
+topic write kopi/v1/+/command
+# Topik healthcheck container (tidak dibaca device mana pun).
+topic write kopi/v1/_health
+
+# ---- Device ----------------------------------------------------------------
+# `pattern` + `%u` mengikat topik ke USERNAME. Username device WAJIB sama
+# dengan device_id agar satu set aturan berlaku untuk semua device.
+pattern read kopi/v1/%u/config
+pattern read kopi/v1/%u/command
+pattern write kopi/v1/%u/telemetry
+pattern write kopi/v1/%u/event
+pattern write kopi/v1/%u/status
+pattern write kopi/v1/%u/config/ack
+pattern write kopi/v1/%u/command/ack
