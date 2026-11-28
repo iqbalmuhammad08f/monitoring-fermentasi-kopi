@@ -754,7 +754,7 @@ server: {
 
 Build statis (`npm run build` → `dist/`) disajikan Nginx di container `web`. `nginx.conf`
 mem-proxy `/api` dan `/ws` ke service `api:3000`, sehingga dashboard dan API berada di satu
-origin (`https://iqbalaja.my.id`) dan CORS tidak diperlukan.
+origin (`https://fermenter-kopi.iqbalaja.my.id`) dan CORS tidak diperlukan.
 
 Berkas yang disiapkan M3 LANGKAH 0:
 

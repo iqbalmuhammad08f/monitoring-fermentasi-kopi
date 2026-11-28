@@ -8,8 +8,8 @@ Target: demo end-to-end **< 3 menit** tanpa henti di tengah jalan, plus rencana 
 
 ### Sistem
 - [ ] `docker compose ps` di VPS (semua `healthy`)
-- [ ] Backend hidup: `curl -s https://iqbalaja.my.id/api/health` → 200
-- [ ] Frontend terbuka di `https://iqbalaja.my.id`
+- [ ] Backend hidup: `curl -s https://fermenter-kopi.iqbalaja.my.id/api/health` → 200
+- [ ] Frontend terbuka di `https://fermenter-kopi.iqbalaja.my.id`
 - [ ] **Tidak** menjalankan `seed:demo` di produksi (data sintetis bercampur data alat)
 - [ ] Log backend bersih dari error berulang
 
@@ -26,7 +26,7 @@ Target: demo end-to-end **< 3 menit** tanpa henti di tengah jalan, plus rencana 
 - [ ] WiFi lokasi stabil; catat RSSI
 - [ ] `MQTT_HOST` di `config.h` benar: `mqtt.iqbalaja.my.id`, port **8883** (TLS)
 - [ ] Broker bisa dijangkau dari lokasi: `mosquitto_pub -h mqtt.iqbalaja.my.id -p 8883 --cafile ...`
-- [ ] Dashboard di `https://iqbalaja.my.id` terbuka dari perangkat lain (bukan `localhost`)
+- [ ] Dashboard di `https://fermenter-kopi.iqbalaja.my.id` terbuka dari perangkat lain (bukan `localhost`)
 - [ ] Cadangan: hotspot ponsel dengan SSID/password yang sama
 
 > **Bila VPS tidak dipakai saat demo** (mis. demo di LAN), jalankan Compose di laptop dan
@@ -101,7 +101,7 @@ Alat harus hadir: data sintetis tidak boleh dicampur dengan data alat nyata di p
 ```bash
 # Cek status
 docker compose ps
-curl -s https://iqbalaja.my.id/api/health
+curl -s https://fermenter-kopi.iqbalaja.my.id/api/health
 
 # Restart semua service (produksi)
 docker compose --profile app restart

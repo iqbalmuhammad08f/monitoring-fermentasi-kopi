@@ -2,8 +2,11 @@
 #  Caddy — reverse proxy PRODUKSI (M4.3)
 # -----------------------------------------------------------------------------
 #  Satu origin untuk dashboard + API + WebSocket:
-#    https://iqbalaja.my.id      -> web (nginx)  /  api / ws
-#    https://www.iqbalaja.my.id  -> redirect 301 ke apex
+#    https://fermenter-kopi.iqbalaja.my.id  -> web (nginx) / api / ws
+#
+#  Domain lama `iqbalaja.my.id` dan `www.iqbalaja.my.id` SENGAJA tidak dilayani
+#  lagi (keputusan pemilik, 29 Nov 2026). DNS-nya masih menunjuk ke parking
+#  hosting, jadi tidak ada trafik yang datang ke VPS untuk nama itu.
 #
 #  Tidak ada CORS di produksi: browser hanya bicara ke origin ini.
 #
@@ -54,23 +57,19 @@
 	}
 }
 
-{$WWW_DOMAIN} {
-	redir https://{$SITE_DOMAIN}{uri} permanent
-}
-
 # -----------------------------------------------------------------------------
-#  mqtt.iqbalaja.my.id — HTTP SAJA, hanya untuk tantangan ACME certbot.
+#  Tantangan ACME untuk KEDUA hostname — HTTP saja, tanpa proxy.
 # -----------------------------------------------------------------------------
-#  Caddy tidak mem-proxy MQTT (Mosquitto yang menghadap 8883 langsung), tetapi
-#  Let's Encrypt memverifikasi domain lewat port 80. Karena Caddy memegang port
-#  80, certbot TIDAK boleh memakai `--standalone` (bentrok saat renew).
-#  Block ini menyajikan /.well-known/acme-challenge/ dari volume yang sama
-#  dengan `-w` certbot; path lain 404.
+#  Caddy TIDAK mem-proxy MQTT (Mosquitto menghadap 8883 langsung) dan tidak
+#  menerbitkan sertifikat untuk `mqtt.*` (dikelola certbot, lihat
+#  scripts/deploy-cert.sh). Tetapi Let's Encrypt memverifikasi kedua nama lewat
+#  port 80, dan Caddy yang memegang port 80.
 #
-#  Alamat diawali `http://` supaya Caddy tidak meminta sertifikat untuk domain
-#  ini (sertifikat MQTT dikelola certbot, lihat scripts/deploy-cert.sh).
+#  Kedua block di bawah menyajikan /.well-known/acme-challenge/ dari volume
+#  yang sama dengan `certbot -w /srv/acme`. Path lain 404. Alamat diawali
+#  `http://` supaya Caddy tidak ikut meminta sertifikat untuk nama itu.
 # -----------------------------------------------------------------------------
-http://{$MQTT_DOMAIN} {
+http://{$SITE_DOMAIN} {
 	root * /srv/acme
 	@challenge path /.well-known/acme-challenge/*
 	handle @challenge {
@@ -79,8 +78,15 @@ http://{$MQTT_DOMAIN} {
 	handle {
 		respond "not found" 404
 	}
-	log {
-		output stdout
-		format console
+}
+
+http://{$MQTT_DOMAIN} {
+	root * /srv/acme
+	@challenge path /.well-known/acme-challenge/*
+	handle @challenge {
+		file_server
+	}
+	handle {
+		respond "not found" 404
 	}
 }

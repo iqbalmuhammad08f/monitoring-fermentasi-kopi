@@ -54,11 +54,18 @@ export function Header({
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-5 gap-y-1.5 px-4 py-2.5">
         <div className="flex min-w-0 flex-col">
           <div className="flex items-baseline gap-3">
+            {/*
+              Brand statis, BUKAN device.name. Nama device ("Fermenter 01")
+              adalah identitas alat dan bisa berganti bila ada unit kedua;
+              judul dashboard harus tetap sama. Nama + lokasi pindah ke
+              subjudul agar tidak tercampur dengan brand.
+            */}
             <h1 className="whitespace-nowrap font-serif text-[19px] italic leading-none text-ink">
-              {device?.name ?? 'Kopi Fermentasi Monitor'}
+              Fermenter Kopi
             </h1>
             <span className="hidden font-mono text-[9px] uppercase tracking-wider text-faint md:inline">
-              {device?.location ?? 'IoT Telemetry Console'}
+              {device?.name ?? 'IoT Telemetry Console'}
+              {device?.location ? ` · ${device.location}` : ''}
             </span>
           </div>
           <span className="mt-1 font-mono text-[9px] uppercase tracking-wider text-faint">

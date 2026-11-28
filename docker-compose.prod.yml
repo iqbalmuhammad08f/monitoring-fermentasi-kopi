@@ -11,7 +11,7 @@ name: monitoring-kopi
 #    - postgres & api TIDAK membuka port ke host (hanya jaringan Docker).
 #    - mosquitto: 1883 hanya internal; 8883 TLS dibuka untuk alat.
 #    - web hanya publish ke 127.0.0.1 (Caddy yang menghadap internet).
-#    - caddy menangani HTTPS + Basic Auth untuk iqbalaja.my.id & www.
+#    - caddy menangani HTTPS + Basic Auth untuk fermenter-kopi.iqbalaja.my.id.
 #    - restart policy + log rotation.
 #
 #  Nilai rahasia berasal dari .env di direktori ini (JANGAN di-commit).
@@ -80,8 +80,7 @@ services:
     depends_on:
       - web
     environment:
-      SITE_DOMAIN: ${SITE_DOMAIN:-iqbalaja.my.id}
-      WWW_DOMAIN: ${WWW_DOMAIN:-www.iqbalaja.my.id}
+      SITE_DOMAIN: ${SITE_DOMAIN:-fermenter-kopi.iqbalaja.my.id}
       ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL wajib diisi}
       BASIC_AUTH_USER: ${BASIC_AUTH_USER:?BASIC_AUTH_USER wajib diisi}
       BASIC_AUTH_HASH: ${BASIC_AUTH_HASH:?BASIC_AUTH_HASH wajib diisi (caddy hash-password)}

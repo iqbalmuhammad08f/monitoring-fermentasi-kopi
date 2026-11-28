@@ -21,9 +21,9 @@ Sistem monitoring fermentasi kopi berbasis ESP32. Alat membaca lima besaran (suh
 > putus. Frontend **tidak** bicara langsung ke MQTT — semua data lewat REST +
 > WebSocket backend (lihat `CONVENTIONS.md` §10).
 >
-> **Infrastruktur:** VPS `104.234.177.60` + domain **`iqbalaja.my.id`** sudah
-> tersedia. DNS `@`, `www`, `mqtt` mengarah ke VPS. Rencana MQTT produksi: TLS 8883
-> di `mqtt.iqbalaja.my.id` (firmware perlu `WiFiClientSecure` + reflash, M4.1).
+> **Infrastruktur:** VPS `104.234.177.60`, dashboard di
+> **`https://fermenter-kopi.iqbalaja.my.id`**, broker TLS di
+> `mqtt.iqbalaja.my.id:8883`. Keduanya sudah berjalan (M4.1/M4.3).
 >
 > Firmware v1.1 (M1) sudah berjalan di alat nyata: telemetry 10 s sesuai PRD
 > §12.2, buffer RAM 360 record replay `oldest-first`, state machine katup
@@ -230,11 +230,11 @@ broker di bundle. Rincian di [`docs/SETUP.md`](docs/SETUP.md) §7.
 
 ## Deployment
 
-VPS `104.234.177.60`, domain `iqbalaja.my.id` (DNS `@`, `www`, `mqtt` → VPS).
+VPS `104.234.177.60`, DNS `fermenter-kopi` dan `mqtt` → VPS.
 
 | Komponen | Rencana |
 |---|---|
-| Web + API | `https://iqbalaja.my.id` (reverse proxy Caddy, satu origin) |
+| Web + API | `https://fermenter-kopi.iqbalaja.my.id` (reverse proxy Caddy, satu origin) |
 | MQTT alat | `mqtts://mqtt.iqbalaja.my.id:8883` (TLS, firmware perlu reflash) |
 | Broker internal | `mosquitto:1883` hanya di jaringan Docker, tidak diekspos |
 | Backup | `pg_dump` harian di luar volume container |

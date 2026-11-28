@@ -1,13 +1,13 @@
 # DEPLOY — VPS produksi
 
-Panduan operasional untuk `https://iqbalaja.my.id`. Ditulis dari hasil deploy
+Panduan operasional untuk `https://fermenter-kopi.iqbalaja.my.id`. Ditulis dari hasil deploy
 28 Nov 2026 (M4.3), bukan dari rencana. Semua perintah dijalankan **di VPS**
 sebagai `root` kecuali ditulis lain.
 
 | Hal | Nilai |
 |---|---|
 | VPS | `104.234.177.60`, Ubuntu 24.04.3, 4 vCPU, RAM 5,8 GB, disk 60 GB |
-| Domain | `iqbalaja.my.id`, `www.iqbalaja.my.id`, `mqtt.iqbalaja.my.id` |
+| Domain | `fermenter-kopi.iqbalaja.my.id` (dashboard), `mqtt.iqbalaja.my.id` (broker) |
 | Direktori | `/srv/monitoring-kopi` (repo) — `.env` di sini |
 | Port publik | `22/tcp`, `80/tcp`, `443/tcp`, `8883/tcp` (ufw) |
 | Port internal | `1883` (MQTT plaintext, hanya jaringan Docker), `3000`, `5432`, `8080` (bind `127.0.0.1` atau tanpa publish) |
@@ -44,7 +44,10 @@ Kenapa begini:
 - **Caddy di depan, Nginx di belakang.** Nginx (`web`) sudah memegang aturan
   SPA fallback, cache aset, timeout ACK 90 s, dan header WebSocket sejak M3.
   Mengulang aturan itu di Caddy berarti dua tempat yang bisa berbeda pendapat.
-  Caddy hanya menangani TLS, Basic Auth, dan redirect `www`.
+  Caddy hanya menangani TLS, Basic Auth, dan tantangan ACME certbot.
+- **Satu origin, tanpa CORS.** Dashboard, `/api`, dan `/ws` berada di
+  `https://fermenter-kopi.iqbalaja.my.id`. Domain lama (`iqbalaja.my.id`,
+  `www`) sengaja tidak lagi dilayani; DNS-nya menunjuk parking hosting.
 - **1883 tidak pernah dipublikasikan.** Di `docker-compose.prod.yml`,
   `mosquitto.ports` di-*override* menjadi `8883:8883` saja. Backend dan
   healthcheck tetap memakai `mosquitto:1883` lewat jaringan Docker.
@@ -65,7 +68,7 @@ Kenapa begini:
 | `docker-compose.yml` | definisi dasar (dev + produksi) |
 | `docker-compose.prod.yml` | override produksi: port, TLS, Caddy, log rotation |
 | `infra/mosquitto/prod/conf.d/tls.conf` | listener 8883, `password_file` volume data |
-| `infra/caddy/Caddyfile` | HTTPS, Basic Auth, redirect www, ACME webroot `mqtt.*` |
+| `infra/caddy/Caddyfile` | HTTPS, Basic Auth, ACME webroot untuk dashboard & `mqtt.*` |
 | `scripts/backup-db.sh` | `pg_dump` + gzip + rotasi 7 hari |
 | `scripts/deploy-cert.sh` | terbitkan/perbarui cert, salin ke `certs/`, SIGHUP broker |
 | `scripts/install-cron.sh` | pasang dua cron (backup, cert) secara idempoten |
@@ -162,9 +165,9 @@ karena Caddy sudah memegang port 80.
 | `POSTGRES_PASSWORD` | `openssl rand -hex 24` | jangan pakai `change-me` |
 | `MQTT_PASSWORD` | `openssl rand -hex 24` | user backend `kopi-api` |
 | `MQTT_DEVICE_PASSWORD` | `openssl rand -hex 24` | **harus sama** dengan `config.h` alat |
-| `CORS_ORIGIN` | `https://iqbalaja.my.id,https://www.iqbalaja.my.id` | tidak dipakai saat satu origin, tetap diisi |
-| `SITE_DOMAIN` / `WWW_DOMAIN` | `iqbalaja.my.id` / `www.iqbalaja.my.id` | Caddy |
-| `MQTT_DOMAIN` | `mqtt.iqbalaja.my.id` | Caddy (hanya ACME) |
+| `CORS_ORIGIN` | `https://fermenter-kopi.iqbalaja.my.id` | tidak dipakai saat satu origin, tetap diisi |
+| `SITE_DOMAIN` | `fermenter-kopi.iqbalaja.my.id` | Caddy |
+| `MQTT_DOMAIN` | `mqtt.iqbalaja.my.id` | Caddy (hanya ACME) + SAN Mosquitto |
 | `ACME_EMAIL` | email aktif | notifikasi kedaluwarsa |
 | `BASIC_AUTH_USER` | `admin` | |
 | `BASIC_AUTH_HASH` | keluaran `caddy hash-password` | **kutip** di `.env` (mengandung `$`) |
@@ -210,8 +213,10 @@ menghapusnya.
 
 ## 7. Sertifikat: cara memperbarui
 
-Satu sertifikat mencakup `iqbalaja.my.id`, `www.iqbalaja.my.id`, dan
-`mqtt.iqbalaja.my.id`.
+Satu sertifikat mencakup `fermenter-kopi.iqbalaja.my.id` dan
+`mqtt.iqbalaja.my.id` (SAN). Lineage certbot tetap bernama `iqbalaja.my.id`
+karena `renew_hook` sudah terdaftar di sana — `CERT_NAME` sengaja dipisah dari
+`SITE_DOMAIN` di `scripts/deploy-cert.sh`.
 
 - `certbot.timer` (systemd) memeriksa dua kali sehari.
 - `renew_hook` di `/etc/letsencrypt/renewal/iqbalaja.my.id.conf` menjalankan
@@ -274,8 +279,8 @@ podman run --rm docker.io/library/eclipse-mosquitto:2 sh -c \
    -t kopi/v1/fermenter-01/telemetry -q 1 -m '{}'"
 
 # 3. HTTPS + Basic Auth
-curl -s -o /dev/null -w '%{http_code}\n' https://iqbalaja.my.id/            # 401
-curl -s -u admin:<pass> https://iqbalaja.my.id/api/health | head -c 200     # 200
+curl -s -o /dev/null -w '%{http_code}\n' https://fermenter-kopi.iqbalaja.my.id/        # 401
+curl -s -u admin:<pass> https://fermenter-kopi.iqbalaja.my.id/api/health | head -c 200  # 200
 
 # 4. Setelah reboot
 reboot; # tunggu ~40 s
