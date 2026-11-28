@@ -46,3 +46,10 @@ tmp/
 .cache/
 __pycache__/
 *.pyc
+
+# Deploy runtime (VPS): backup DB & salinan sertifikat
+/backup/
+/certs/
+/acme/
+infra/mosquitto/certs/*
+!infra/mosquitto/certs/.gitkeep

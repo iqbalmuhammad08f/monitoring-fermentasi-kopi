@@ -1,0 +1,107 @@
+name: monitoring-kopi
+
+# =============================================================================
+#  Produksi VPS (M4.3) — dipakai bersama docker-compose.yml (bukan pengganti).
+# -----------------------------------------------------------------------------
+#  Jalankan SELALU dengan kedua file:
+#    docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+#      --profile app up -d --build
+#
+#  Perbedaan dari dev:
+#    - postgres & api TIDAK membuka port ke host (hanya jaringan Docker).
+#    - mosquitto: 1883 hanya internal; 8883 TLS dibuka untuk alat.
+#    - web hanya publish ke 127.0.0.1 (Caddy yang menghadap internet).
+#    - caddy menangani HTTPS + Basic Auth untuk iqbalaja.my.id & www.
+#    - restart policy + log rotation.
+#
+#  Nilai rahasia berasal dari .env di direktori ini (JANGAN di-commit).
+# =============================================================================
+
+services:
+  postgres:
+    restart: unless-stopped
+    ports: !reset []
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+    # Backup harian memakai pg_dump dari host (scripts/backup-db.sh) ke
+    # /srv/monitoring-kopi/backup — di luar volume container.
+
+  mosquitto:
+    restart: unless-stopped
+    command:
+      - mosquitto
+      - -c
+      - /mosquitto/config/mosquitto.conf
+      - -c
+      - /mosquitto/config/conf.d/tls.conf
+    ports: !override
+      - "8883:8883"
+    environment:
+      MOSQUITTO_PASSWD_FILE: /mosquitto/data/passwd
+    volumes:
+      - ./infra/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro,z
+      - ./infra/mosquitto/prod/conf.d/tls.conf:/mosquitto/config/conf.d/tls.conf:ro,z
+      - ./infra/mosquitto/acl:/mosquitto/config/acl:ro,z
+      - ./infra/mosquitto/docker-entrypoint.sh:/mosquitto/entrypoint/docker-entrypoint.sh:ro,z
+      - mosquitto_data:/mosquitto/data
+      - mosquitto_log:/mosquitto/log
+      - ${MOSQUITTO_CERTS_DIR:-./infra/mosquitto/certs}:/mosquitto/certs:ro,z
+    # Healthcheck tetap memakai 1883 internal (lihat docker-compose.yml), jadi
+    # tidak bergantung pada cert yang bisa kedaluwarsa. Sengaja tidak ditimpa:
+    # merge list pada `healthcheck.test` bisa menggabungkan perintah, bukan
+    # menggantinya.
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+  api:
+    restart: unless-stopped
+    ports: !reset []
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+  web:
+    restart: unless-stopped
+    ports: !override
+      - "127.0.0.1:8080:80"
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+  caddy:
+    # Profile yang sama dengan web/api: `up -d` polos hanya menyalakan
+    # postgres+mosquitto (dev), `--profile app` menyalakan seluruh stack.
+    profiles: ["app"]
+    image: docker.io/library/caddy:2-alpine
+    container_name: kopi-caddy
+    restart: unless-stopped
+    depends_on:
+      - web
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:-iqbalaja.my.id}
+      WWW_DOMAIN: ${WWW_DOMAIN:-www.iqbalaja.my.id}
+      ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL wajib diisi}
+      BASIC_AUTH_USER: ${BASIC_AUTH_USER:?BASIC_AUTH_USER wajib diisi}
+      BASIC_AUTH_HASH: ${BASIC_AUTH_HASH:?BASIC_AUTH_HASH wajib diisi (caddy hash-password)}
+      MQTT_DOMAIN: ${MQTT_DOMAIN:-mqtt.iqbalaja.my.id}
+      # Caddy menyajikan tantangan ACME certbot untuk mqtt.* dari volume ini;
+      # certbot (di host) menulis ke path yang sama lewat -w /srv/acme.
+      ACME_WEBROOT: ${ACME_WEBROOT:-/srv/acme}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro,z
+      - ${ACME_WEBROOT:-/srv/acme}:${ACME_WEBROOT:-/srv/acme}:ro,z
+      - caddy_data:/data
+      - caddy_config:/config
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+volumes:
+  caddy_data:
+  caddy_config:

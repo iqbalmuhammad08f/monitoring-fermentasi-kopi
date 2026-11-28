@@ -991,19 +991,51 @@ Aturan:
 **AC:** seluruh kriteria PRD §15 lulus atau tercatat sebagai known issue.
 
 ### M4.3 Deployment
-- [ ] Amankan akses VPS: ganti password root + pasang SSH key (password lama sudah terekspos)
-- [ ] `ufw` aktif: izinkan 22/80/443/8883 saja
-- [ ] Install Docker Engine + Compose plugin (belum ada di VPS)
-- [ ] `.env` produksi: password acak, `CORS_ORIGIN=https://iqbalaja.my.id`
-- [ ] Sertifikat TLS: `iqbalaja.my.id`, `www`, `mqtt.iqbalaja.my.id`
-- [ ] Mosquitto listener 8883 TLS; 1883 **hanya** internal Docker (tanpa `ports:`)
-- [ ] `docker compose --profile app up -d --build`
-- [ ] Reverse proxy + HTTPS (Caddy)
-- [ ] Basic Auth (bila demo publik)
-- [ ] Backup `pg_dump` harian
-- [ ] Restart policy + log rotation
+- [x] Amankan akses VPS: **SSH key ed25519 baru** terpasang (`~/.ssh/kopi_vps_ed25519`, alias `kopi-vps`); password root **TIDAK** diubah atas permintaan pemilik
+- [x] `ufw` aktif: izinkan 22/80/443/8883 saja
+- [x] Install Docker Engine + Compose plugin (belum ada di VPS)
+- [x] `.env` produksi: password acak, `CORS_ORIGIN=https://iqbalaja.my.id`
+- [x] Sertifikat TLS: `iqbalaja.my.id`, `www`, `mqtt.iqbalaja.my.id`
+- [x] Mosquitto listener 8883 TLS; 1883 **hanya** internal Docker (tanpa `ports:`)
+- [x] `docker compose --profile app up -d --build`
+- [x] Reverse proxy + HTTPS (Caddy)
+- [x] Basic Auth (bila demo publik)
+- [x] Backup `pg_dump` harian
+- [x] Restart policy + log rotation
+- [ ] **Reboot VPS** untuk membuktikan "jalan setelah reboot tanpa intervensi"
 
 **AC:** sistem jalan setelah reboot VPS tanpa intervensi manual.
+
+> **Status 28 Nov 2026 22:15 WIB — terpasang dan terverifikasi, kecuali AC reboot
+> (`[ ]` di atas, belum diuji).** Rincian dan prosedur di
+> [`docs/DEPLOY.md`](DEPLOY.md).
+>
+> | Bukti | Hasil |
+> |---|---|
+> | DNS 4 NS otoritatif + resolver publik | ketiga nama → `104.234.177.60` |
+> | `ufw status` | deny incoming; 22/80/443/8883 allow |
+> | Port dari laptop | 22, 80, 443, 8883 **OPEN**; 1883, 3000, 5432, 8080 **tertutup** |
+> | Sertifikat | 1 cert, SAN 3 nama, valid s.d. 26 Feb 2027 |
+> | TLS broker dari luar (CA publik) | `Verify return code: 0 (ok)`, TLS 1.3 |
+> | `https://iqbalaja.my.id` | **401** tanpa kredensial, **200** dengan Basic Auth |
+> | `https://www.iqbalaja.my.id` | **301** → apex |
+> | `/api/health` via HTTPS | `status:"ok"`, `database:"up"`, `mqtt.state:"connected"` |
+> | Telemetry via TLS 8883 → DB → REST | 25 record, latensi ≈1 s, tampil di dashboard |
+> | `config` retained → `config/ack` | v2 & v3 `applied` di DB lewat TLS |
+> | `command` → `command/ack` | HTTP 200, ACK 150 ms, `valve_state:"open"` |
+> | Backup | `kopi-*.sql.gz` 4 KB, header pg_dump valid, cron 02:30 WIB |
+> | Restart policy & rotasi log | `unless-stopped`, `json-file 10m×5` untuk 5 container |
+>
+> **Dua bug nyata ditemukan dan diperbaiki saat deploy:**
+> 1. `apps/api/Dockerfile` hanya menyalin `prisma/schema.prisma`, sehingga
+>    `prisma migrate deploy` melaporkan "No migration found" dan API hidup
+>    dengan tabel yang tidak ada. Sekarang seluruh folder `prisma/` disalin.
+> 2. Pesan 404 dashboard menyuruh `npm run seed:demo` — tindakan yang dilarang
+>    di produksi. Pesan diganti dan frontend memperlakukan 404 sebagai
+>    "menunggu sampel pertama", bukan gangguan.
+>
+> **Belum dilakukan / menunggu keputusan:** password root tidak diganti
+> (diminta tetap); reboot VPS; login password SSH masih aktif (key sudah ada).
 
 > **Kondisi awal VPS (28 Nov 2026):** Ubuntu 24.04.3, 5,8 GB RAM, 50 GB bebas, Node 22.23.4
 > sudah ada; **Docker/Podman, Nginx, Caddy, certbot belum ada**; `ufw` inactive; hanya port 22

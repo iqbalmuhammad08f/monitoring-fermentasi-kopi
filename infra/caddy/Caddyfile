@@ -1,0 +1,86 @@
+# =============================================================================
+#  Caddy — reverse proxy PRODUKSI (M4.3)
+# -----------------------------------------------------------------------------
+#  Satu origin untuk dashboard + API + WebSocket:
+#    https://iqbalaja.my.id      -> web (nginx)  /  api / ws
+#    https://www.iqbalaja.my.id  -> redirect 301 ke apex
+#
+#  Tidak ada CORS di produksi: browser hanya bicara ke origin ini.
+#
+#  Basic Auth (PRD §14): dashboard tanpa login bisa membuka katup dan
+#  mengubah ambang, jadi seluruh situs dilindungi. Kredensial berasal dari
+#  .env (Caddy mendukung {$VAR}); hash dibuat dengan `caddy hash-password`.
+#  JANGAN menaruh password mentah di file ini.
+#
+#  Proxy /api dan /ws lewat container `web` (Nginx) agar konfigurasi upstream,
+#  timeout ACK 90 s, dan header WebSocket hanya didefinisikan di satu tempat.
+#  Konsekuensinya Caddy hanya perlu tahu satu alamat: web:80.
+# =============================================================================
+
+{
+	admin off
+	# Email untuk notifikasi kedaluwarsa sertifikat Let's Encrypt.
+	email {$ACME_EMAIL}
+	# Log akses/error ke stdout (ditangkap driver json-file + rotasi).
+	log {
+		output stdout
+		format console
+	}
+}
+
+# Basic Auth berlaku untuk SEMUA path, termasuk /api dan /ws.
+# Variabel kosong akan membuat Caddy menolak start (lebih baik gagal keras
+# daripada situs terbuka tanpa proteksi).
+{$SITE_DOMAIN} {
+	encode zstd gzip
+
+	basic_auth {
+		{$BASIC_AUTH_USER} {$BASIC_AUTH_HASH}
+	}
+
+	# Header keamanan dasar. HSTS hanya untuk HTTPS (Caddy selalu HTTPS).
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	reverse_proxy web:80 {
+		# WebSocket (/ws) dan request ACK yang lama ditangani Nginx di dalam;
+		# Caddy hanya perlu meneruskan dengan benar.
+		header_up X-Real-IP {remote_host}
+	}
+}
+
+{$WWW_DOMAIN} {
+	redir https://{$SITE_DOMAIN}{uri} permanent
+}
+
+# -----------------------------------------------------------------------------
+#  mqtt.iqbalaja.my.id — HTTP SAJA, hanya untuk tantangan ACME certbot.
+# -----------------------------------------------------------------------------
+#  Caddy tidak mem-proxy MQTT (Mosquitto yang menghadap 8883 langsung), tetapi
+#  Let's Encrypt memverifikasi domain lewat port 80. Karena Caddy memegang port
+#  80, certbot TIDAK boleh memakai `--standalone` (bentrok saat renew).
+#  Block ini menyajikan /.well-known/acme-challenge/ dari volume yang sama
+#  dengan `-w` certbot; path lain 404.
+#
+#  Alamat diawali `http://` supaya Caddy tidak meminta sertifikat untuk domain
+#  ini (sertifikat MQTT dikelola certbot, lihat scripts/deploy-cert.sh).
+# -----------------------------------------------------------------------------
+http://{$MQTT_DOMAIN} {
+	root * /srv/acme
+	@challenge path /.well-known/acme-challenge/*
+	handle @challenge {
+		file_server
+	}
+	handle {
+		respond "not found" 404
+	}
+	log {
+		output stdout
+		format console
+	}
+}

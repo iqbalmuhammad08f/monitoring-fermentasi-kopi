@@ -723,6 +723,27 @@ Berkas yang disiapkan M3 LANGKAH 0:
 alat (≤30 detik) dan `POST /api/valve` menunggu ACK ≤10 detik; default 60 detik
 cukup, tetapi margin ini mencegah request terpotong saat broker sibuk.
 
+### 7.4 Deploy VPS (produksi) — lihat `docs/DEPLOY.md`
+
+Produksi **tidak** memakai `vite dev` atau Nginx port 8080 langsung. Stack lengkap:
+
+| Lapisan | Container | Port |
+|---|---|---|
+| TLS + Basic Auth | `caddy` | 80, 443 |
+| Dashboard + proxy | `web` (Nginx) | hanya `127.0.0.1:8080` |
+| API | `api` | tanpa `ports:` |
+| Broker | `mosquitto` | 8883 (TLS) — 1883 hanya jaringan Docker |
+| Database | `postgres` | tanpa `ports:` |
+
+```sh
+# di laptop: push ke VPS (bare repo + hook, lihat docs/DEPLOY.md §3)
+git push vps main
+```
+
+Setelah push, hook menjalankan `docker compose -f docker-compose.yml -f docker-compose.prod.yml
+--profile app up -d --build`. Prosedur pertama kali, isi `.env`, sertifikat,
+backup, dan troubleshooting ada di [`DEPLOY.md`](DEPLOY.md).
+
 Nama service `api` di-resolve **saat Nginx start**, bukan per request. Karena
 itu `web` harus berada di **network user-defined** yang sama dengan `api`
 (otomatis lewat `docker-compose.yml`) dan container `api` harus sudah ada.

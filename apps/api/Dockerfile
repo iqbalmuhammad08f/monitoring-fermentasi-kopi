@@ -10,10 +10,14 @@
 FROM docker.io/library/node:24-bookworm-slim AS deps
 WORKDIR /app
 ENV npm_config_update_notifier=false
-# Schema & config Prisma perlu ada SEBELUM `npm ci` karena script postinstall
-# menjalankan `prisma generate`. Tanpa ini, `npm ci` gagal di image build.
+# Schema, migrasi, dan config Prisma perlu ada SEBELUM `npm ci` karena script
+# postinstall menjalankan `prisma generate`. Tanpa ini, `npm ci` gagal di image
+# build. Seluruh folder `prisma/` disalin (bukan hanya schema) supaya
+# `prisma migrate deploy` di runtime benar-benar menemukan migrasi — kalau
+# hanya schema yang ada, perintah itu melaporkan "No migration found" dan
+# database produksi tetap kosong tanpa error.
 COPY package.json package-lock.json prisma.config.ts ./
-COPY prisma/schema.prisma ./prisma/schema.prisma
+COPY prisma ./prisma
 # prisma.config.ts membaca DATABASE_URL; nilai dummy cukup untuk generate.
 ENV DATABASE_URL="postgresql://placeholder:placeholder@localhost:5432/placeholder?schema=public"
 RUN npm ci

@@ -100,7 +100,9 @@ export class DeviceConfigService {
       ? await this.devices.findByDeviceId(deviceId)
       : await this.devices.findFirst();
     if (!device) {
-      throw new NotFoundException('Belum ada device terdaftar. Jalankan `npm run seed:demo`.');
+      throw new NotFoundException(
+        'Belum ada device terdaftar. Data device dibuat otomatis saat telemetry pertama diterima.',
+      );
     }
     return device;
   }

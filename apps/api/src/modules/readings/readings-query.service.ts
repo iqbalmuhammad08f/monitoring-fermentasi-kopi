@@ -41,7 +41,11 @@ export class ReadingsQueryService {
   async overview(deviceId?: string): Promise<OverviewResponse> {
     const device = deviceId ? await this.devices.findByDeviceId(deviceId) : await this.devices.findFirst();
     if (!device) {
-      throw new NotFoundException('Belum ada device terdaftar. Jalankan `npm run seed:demo`.');
+      // 404 yang jujur: bukan kesalahan konfigurasi pengguna dan TIDAK
+      // menyarankan seed (seed:demo dilarang di produksi, CONVENTIONS §10).
+      throw new NotFoundException(
+        'Belum ada device terdaftar. Data device dibuat otomatis saat telemetry pertama diterima.',
+      );
     }
 
     const latest = await this.readingsService.latestForDevice(device.deviceId);
@@ -68,7 +72,9 @@ export class ReadingsQueryService {
   async readings(query: ReadingsQueryDto): Promise<ReadingsResponse> {
     const device = await this.devices.findFirst();
     if (!device) {
-      throw new NotFoundException('Belum ada device terdaftar. Jalankan `npm run seed:demo`.');
+      throw new NotFoundException(
+        'Belum ada device terdaftar. Data device dibuat otomatis saat telemetry pertama diterima.',
+      );
     }
 
     let range;

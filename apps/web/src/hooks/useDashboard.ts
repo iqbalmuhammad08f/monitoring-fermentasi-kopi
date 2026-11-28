@@ -129,6 +129,12 @@ export function useDashboard(): DashboardState {
       const last = response.data.at(-1)
       if (last) setLatest((current) => newest(current, last))
     } catch (err) {
+      // Belum ada device/telemetry (404 NOT_FOUND) bukan gangguan: dashboard
+      // menampilkan keadaan "menunggu sampel pertama", bukan banner merah.
+      if (err instanceof ApiError && err.code === 'NOT_FOUND') {
+        setHistory([])
+        return
+      }
       setError(err instanceof ApiError ? err.message : 'Gagal memuat histori')
     }
   }, [])
@@ -149,6 +155,12 @@ export function useDashboard(): DashboardState {
       }
       setError(null)
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'NOT_FOUND') {
+        // Device baru dibuat otomatis saat telemetry pertama tiba; sebelum itu
+        // memang belum ada yang bisa ditampilkan.
+        setError(null)
+        return
+      }
       setError(err instanceof ApiError ? err.message : 'Gagal memuat status alat')
     }
   }, [])

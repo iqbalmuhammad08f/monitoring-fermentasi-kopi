@@ -13,8 +13,11 @@
 set -eu
 
 CONFIG_DIR="${MOSQUITTO_CONFIG_DIR:-/mosquitto/config}"
-PASSWD_FILE="$CONFIG_DIR/passwd"
+# Produksi menaruh passwd di volume data (/mosquitto/data) supaya user device
+# tidak hilang saat container dibuat ulang. Dev memakai lokasi lama.
+PASSWD_FILE="${MOSQUITTO_PASSWD_FILE:-$CONFIG_DIR/passwd}"
 ACL_FILE="$CONFIG_DIR/acl"
+mkdir -p "$(dirname "$PASSWD_FILE")"
 
 if [ ! -f "$PASSWD_FILE" ]; then
   : "${MQTT_API_PASSWORD:?MQTT_API_PASSWORD wajib diisi untuk membuat passwd pertama kali}"
