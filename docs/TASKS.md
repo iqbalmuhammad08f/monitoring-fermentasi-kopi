@@ -1010,6 +1010,27 @@ Aturan:
 > | Broker di-restart | alat reconnect otomatis, **0 celah `seq`**, 0 duplikat, 0 invalid |
 > | Firmware di DB | `firmware_version` = `1.2.0` |
 >
+> **1 record HILANG saat WiFi memburuk — dicatat apa adanya.**
+> Pada sesi ukur gap, RSSI turun ke **−80 dBm**, koneksi putus, dan alat
+> reconnect (`disconnected: session taken over` → `New client`). Satu record
+> (`seq 29074`) tidak pernah sampai ke broker.
+>
+> | Fakta | Nilai |
+> |---|---|
+> | Record tersimpan sesi ini | 143 (143 `msg_id` unik, 0 duplikat) |
+> | Record hilang | **1** (0,7%) |
+> | `publish_failures` di firmware | **1** (terdeteksi, tidak senyap) |
+> | `delivery_retries` | 2 |
+> | Backend `invalid_payload` | 0 (bukan penolakan validasi) |
+> | Observasi 5 menit tanpa gangguan | 30 record, **0 celah** |
+>
+> Penyebabnya residual risk QoS 0 yang sudah tercatat di CONVENTIONS §10:
+> `publish()` mengembalikan `true` saat paket masuk socket, dan bila koneksi
+> mati sebelum jendela konfirmasi 1,5 s lewat tetapi TCP belum menyadarinya,
+> record sudah di-pop dari ring buffer. Mitigasi yang ada (pop tertunda +
+> `msg_id` + dedupe) menurunkan kehilangan dari 15 record menjadi 1 pada
+> gangguan singkat ini, **bukan nol**. Ini alasan M1.3 tetap `[~]` untuk QoS 1.
+>
 > **Celah `seq` 509/509/496 — bukan kehilangan data.** `seq` direservasi per
 > blok 512 di NVS, jadi setiap reboot memulai blok baru dan menyisakan sisa blok
 > sebelumnya (CONVENTIONS §10, M1.1). Sesi ini melakukan 3× reboot (1× reflash,
