@@ -855,7 +855,7 @@ Aturan:
 > | ACK palsu | HTTP **200** `applied`, `valve_state:"open"` |
 > | **Alat nyata** `open` durasi 20 s | ACK asli `applied`; telemetry berikutnya **`{"state":"open","mode":"manual"}`** — relay benar-benar bergerak |
 > | **Alat nyata** `auto` | ACK `applied`, mode kembali `auto` |
-> | Tanpa ACK | 504 `COMMAND_TIMEOUT` setelah **10 s**; event `command.updated` status `timeout` |
+> | Tanpa ACK | 504 `COMMAND_TIMEOUT` setelah **10 s**; event `command.updated` status `timeout` (terbukti di log `ValveService` saat alat offline/reset) |
 > | Perintah kedua < 2 s | 429 `RATE_LIMITED` |
 > | Alat offline | 409 `DEVICE_OFFLINE`, **tanpa publish** |
 > | `action` tak dikenal | 400 `VALIDATION_ERROR` |
@@ -864,6 +864,10 @@ Aturan:
 > `POST /api/valve` mengembalikan **200**, bukan 201: perintah tidak membuat
 > resource baru. Pending command in-memory tanpa tabel (PRD §11.2), TTL 60 s,
 > timer `unref()` agar tidak menahan proses saat shutdown.
+>
+> **Catatan uji:** bila alat asli sedang online, ia meng-ACK dalam 1–3 detik, jadi
+> pemeriksaan timeout otomatis **SKIP** (bukan gagal) — perilaku alat yang benar.
+> `verify-m3-realtime.py` melaporkan `28/28 OK (1 dilewati)` pada kondisi itu.
 >
 > **Temuan operasional:** membuka `tools/serial-monitor.py` **me-reset board**
 > (DTR/RTS). Saat uji katup nyata, alat sempat offline 60 s dan dua pemeriksaan

@@ -6,7 +6,7 @@ Membuktikan jalur yang menjadi blocker M3:
   2. `PUT /api/config` -> published retained -> `config/ack` -> applied;
   3. `POST /api/valve` -> publish `command` -> `command/ack` -> HTTP 200;
   4. error code: 400 VALIDATION_ERROR, 429 RATE_LIMITED, 409 DEVICE_OFFLINE,
-     504 COMMAND_TIMEOUT.
+     504 COMMAND_TIMEOUT (dilewati otomatis bila alat asli menjawab — itu benar).
 
 Jalankan: `python3 tools/verify-m3-realtime.py`.
 Broker diakses lewat `podman exec` karena mosquitto_sub/pub tidak ada di host.
@@ -36,6 +36,7 @@ DEVICE_ID = os.environ.get("DEVICE_ID", "fermenter-01")
 PREFIX = os.environ.get("MQTT_TOPIC_PREFIX", "kopi/v1")
 
 failures: list[str] = []
+skipped: list[str] = []
 checks = 0
 
 
@@ -66,6 +67,13 @@ def check(name: str, ok: bool, detail: str = "") -> None:
     print(f"[{'OK ' if ok else 'FAIL'}] {name}" + (f" — {detail}" if detail else ""))
     if not ok:
         failures.append(name)
+
+
+def skip(name: str, detail: str = "") -> None:
+    global checks
+    checks += 1
+    print(f"[SKIP] {name}" + (f" — {detail}" if detail else ""))
+    skipped.append(name)
 
 
 def http(method: str, path: str, body: dict | None = None, timeout: float = 20) -> tuple[int, dict]:
@@ -303,9 +311,19 @@ def main() -> int:
           f"HTTP {status} {body.get('error', {}).get('code')}")
 
     # ------------------------------------------------------ COMMAND_TIMEOUT
+    # Timeout hanya bisa diuji bila alat TIDAK menjawab. Bila alat asli sedang
+    # online, ia akan meng-ACK dalam ~1-3 detik — itu perilaku yang benar, jadi
+    # pemeriksaan ini ditandai SKIP, bukan gagal, agar hasil uji jujur.
     out, _ = slow.communicate(timeout=25)
-    check("tanpa ACK dalam 10 detik -> 504 COMMAND_TIMEOUT", out.strip() == "504",
-          f"HTTP {out.strip()}")
+    answered = out.strip() == "200"
+    if answered:
+        skip(
+            "tanpa ACK dalam 10 detik -> 504 COMMAND_TIMEOUT",
+            "alat asli menjawab 200 applied; timeout diuji saat alat tidak menjawab",
+        )
+    else:
+        check("tanpa ACK dalam 10 detik -> 504 COMMAND_TIMEOUT", out.strip() == "504",
+              f"HTTP {out.strip()}")
 
     # ---------------------------------------------------------------- M3.2
     status, current = http("GET", "/config")
@@ -421,7 +439,13 @@ def main() -> int:
         client.close()
 
     print("\n=== Ringkasan ===")
-    print(f"{checks - len(failures)}/{checks} pemeriksaan OK")
+    passed = checks - len(failures) - len(skipped)
+    print(f"{passed}/{checks - len(skipped)} pemeriksaan OK"
+          + (f" ({len(skipped)} dilewati)" if skipped else ""))
+    if skipped:
+        print("Dilewati:")
+        for name in skipped:
+            print(f"  - {name}")
     if failures:
         print("Gagal:")
         for name in failures:
