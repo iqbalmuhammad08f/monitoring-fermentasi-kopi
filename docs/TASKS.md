@@ -588,6 +588,18 @@ Aturan:
 > record `08:00:00Z` ditulis dan dibaca kembali `08:00:00Z`, dan bucket 5 menit
 > cocok persis dengan hitung manual `avg(ph)` di psql (4,66 / 4,66 / 4,65).
 >
+> Perbaikan tambahan saat verifikasi akhir: tanpa parameter `interval`, pilihan
+> resolusi kini mengikuti panjang rentang (`≤1 jam` raw, `≤6 jam` 1m, selebihnya
+> 5m) sesuai PRD §11.3; sebelumnya selalu raw sehingga grafik 24 jam tanpa
+> `interval` bisa membengkak. Diuji: 24 jam → `5m` 287 titik, 6 jam → `1m` 354
+> titik, 1 jam → `raw` 322 titik.
+>
+> Error saat database mati kini **503** dengan pesan jelas (bukan 500 generik).
+> Driver adapter meneruskan kode `pg` (`ECONNREFUSED`) alih-alih `P100x`, jadi
+> pemetaan kode mencakup keduanya. `/api/health` tetap 200 dengan
+> `database:"down"` dan `status:"degraded"`; sistem pulih otomatis saat
+> container postgres dinyalakan lagi.
+>
 > Bentuk respons reading memakai struktur bersarang yang sama dengan payload
 > telemetry PRD §12.2 (`sensors`, `raw`, `valve`, `health`) agar frontend hanya
 > perlu satu tipe; field agregasi menambahkan `samples`, dan `msg_id` bernilai

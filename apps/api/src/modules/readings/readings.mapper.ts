@@ -91,10 +91,13 @@ export function resolveRange(
   const to = query.to ? new Date(query.to) : now;
   if (Number.isNaN(to.getTime())) throw new Error('Nilai `to` bukan tanggal ISO-8601 yang valid');
 
-  const interval: ReadingInterval = query.interval ?? DEFAULT_INTERVAL;
   const from = query.from
     ? new Date(query.from)
-    : new Date(to.getTime() - DEFAULT_SPAN_MS[interval]);
+    : new Date(to.getTime() - DEFAULT_SPAN_MS[query.interval ?? DEFAULT_INTERVAL]);
+
+  // Tanpa `interval`, resolusi mengikuti panjang rentang (PRD §11.3):
+  // ≤1 jam raw, ≤6 jam 1m, selebihnya 5m.
+  const interval: ReadingInterval = query.interval ?? autoInterval(to.getTime() - from.getTime());
 
   if (Number.isNaN(from.getTime())) throw new Error('Nilai `from` bukan tanggal ISO-8601 yang valid');
   if (from >= to) throw new Error('`from` harus lebih awal dari `to`');

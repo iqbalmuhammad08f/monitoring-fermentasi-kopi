@@ -1,4 +1,5 @@
 import type { HttpException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { ApiErrorCode, type ApiErrorBody } from './api-error';
 
 /** Peta status HTTP → kode error sesuai CONVENTIONS §4. */
@@ -10,6 +11,27 @@ const CODE_BY_STATUS: Record<number, ApiErrorCode> = {
   503: 'DEVICE_OFFLINE',
   504: 'COMMAND_TIMEOUT',
 };
+
+/**
+ * Kode Prisma yang berarti database tidak dapat dijangkau / belum siap.
+ * Driver adapter meneruskan kode error `pg` apa adanya (`ECONNREFUSED`), bukan
+ * selalu P100x seperti mesin query Prisma lama.
+ */
+const DB_UNAVAILABLE_CODES = new Set([
+  'P1000',
+  'P1001',
+  'P1002',
+  'P1008',
+  'P1017',
+  'P2021',
+  'P2022',
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'ETIMEDOUT',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+]);
 
 export function codeForStatus(status: number): ApiErrorCode {
   return CODE_BY_STATUS[status] ?? 'INTERNAL_ERROR';
@@ -56,6 +78,21 @@ export function toErrorBody(exception: unknown): { status: number; body: ApiErro
     };
   }
 
+  // Database tidak terjangkau bukan kesalahan klien: 503 + pesan yang jujur,
+  // tanpa membocorkan connection string.
+  if (isDatabaseUnavailable(exception)) {
+    return {
+      status: 503,
+      body: {
+        error: {
+          code: 'INTERNAL_ERROR',
+          message: 'Database tidak dapat dijangkau. Periksa container postgres dan DATABASE_URL.',
+          details: [],
+        },
+      },
+    };
+  }
+
   return {
     status: 500,
     body: {
@@ -66,6 +103,18 @@ export function toErrorBody(exception: unknown): { status: number; body: ApiErro
       },
     },
   };
+}
+
+function isDatabaseUnavailable(exception: unknown): boolean {
+  if (exception instanceof Prisma.PrismaClientInitializationError) return true;
+  if (exception instanceof Prisma.PrismaClientKnownRequestError) {
+    return DB_UNAVAILABLE_CODES.has(exception.code);
+  }
+  // Pool `pg` melempar error tanpa kode Prisma saat koneksi ditolak.
+  if (exception instanceof Error) {
+    return /ECONNREFUSED|ENOTFOUND|ETIMEDOUT|Connection terminated|connect ECONN/i.test(exception.message);
+  }
+  return false;
 }
 
 function toDetail(message: string): { field: string; issue: string } {
