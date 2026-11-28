@@ -82,33 +82,39 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile app up
 ## 3. Deploy dari laptop (git)
 
 Repo tidak punya remote publik, jadi VPS memakai **bare repo + hook** di
-`/srv/monitoring-kopi/repo.git`. Laptop menambahkan remote `vps`, `git push`
-langsung membangun ulang stack.
+`/srv/monitoring-kopi/.deploy/repo.git` (disembunyikan di subdirektori agar
+tidak bercampur dengan file aplikasi). Laptop menambahkan remote `vps`;
+`git push` langsung membangun ulang stack.
 
 Sekali saja (sudah dilakukan):
 
 ```sh
 # di VPS
-git init --bare /srv/monitoring-kopi/repo.git
-cat > /srv/monitoring-kopi/repo.git/hooks/post-receive <<'EOF'
+mkdir -p /srv/monitoring-kopi/.deploy
+git init --bare /srv/monitoring-kopi/.deploy/repo.git
+git --git-dir=/srv/monitoring-kopi/.deploy/repo.git symbolic-ref HEAD refs/heads/main
+cat > /srv/monitoring-kopi/.deploy/repo.git/hooks/post-receive <<'EOF'
 #!/bin/sh
 set -e
 cd /srv/monitoring-kopi
-git --work-tree=/srv/monitoring-kopi --git-dir=/srv/monitoring-kopi/repo.git checkout -f
+git --git-dir=/srv/monitoring-kopi/.deploy/repo.git --work-tree=/srv/monitoring-kopi checkout -f
 chmod +x scripts/*.sh infra/mosquitto/docker-entrypoint.sh
 docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile app up -d --build
 EOF
-chmod +x /srv/monitoring-kopi/repo.git/hooks/post-receive
+chmod +x /srv/monitoring-kopi/.deploy/repo.git/hooks/post-receive
 
-# di laptop
-git remote add vps ssh://root@104.234.177.60/srv/monitoring-kopi/repo.git
+# di laptop (branch lokal `master` dipetakan ke `main` di VPS)
+git remote add vps ssh://root@104.234.177.60/srv/monitoring-kopi/.deploy/repo.git
 ```
 
 Sehari-hari:
 
 ```sh
-git push vps main
+git push vps master:main
 ```
+
+Cabang default VPS adalah `main`, sedangkan repo lokal memakai `master`; memetakan
+eksplisit lebih jelas daripada mengubah nama cabang lokal di tengah milestone.
 
 `checkout -f` **tidak** menghapus file yang tidak dilacak, jadi `.env`,
 `certs/`, dan `backup/` aman. Jangan pernah `git clean -x` di direktori itu.
@@ -129,7 +135,7 @@ apt-get update && apt-get install -y docker.io docker-compose-v2 certbot
 systemctl enable --now docker
 
 # 3. Repo + .env
-git clone /srv/monitoring-kopi/repo.git /srv/monitoring-kopi   # atau push pertama
+# (repo di VPS sudah ada; lihat §3 untuk remote push)
 cp .env.example .env && chmod 600 .env
 # isi: POSTGRES_PASSWORD, MQTT_PASSWORD, MQTT_DEVICE_PASSWORD (openssl rand -hex 24),
 #      CORS_ORIGIN, SITE_DOMAIN, WWW_DOMAIN, MQTT_DOMAIN, ACME_EMAIL,
