@@ -300,12 +300,29 @@ cp config.h.example config.h
 
 Isi `config.h`:
 
-- `WIFI_SSID`, `WIFI_PASSWORD` — ESP32 **hanya 2,4 GHz**. SSID 5 GHz tidak akan terlihat.
-- `MQTT_HOST` = IP host yang menjalankan Mosquitto di LAN (bukan `localhost`)
-- `MQTT_USERNAME`, `MQTT_PASSWORD` — kosongkan selama broker masih `allow_anonymous true` (M2.5)
-- `DEVICE_ID` = `fermenter-01`
+| Variabel | Produksi (M4.1) | Dev LAN |
+|---|---|---|
+| `MQTT_HOST` | `"mqtt.iqbalaja.my.id"` | IP host broker, mis. `"192.168.18.167"` |
+| `MQTT_USE_TLS` | `1` | `0` |
+| `MQTT_PORT` | **jangan ditulis** — diturunkan dari `MQTT_USE_TLS` (1→8883, 0→1883) | — |
+| `MQTT_USERNAME` | `"fermenter-01"` (wajib = `DEVICE_ID`, ACL pakai `%u`) | idem |
+| `MQTT_PASSWORD` | **harus sama** dengan `MQTT_DEVICE_PASSWORD` di `.env` VPS | idem |
 
-`config.h` masuk `.gitignore`. Jangan commit.
+Jangan menulis `MQTT_PORT` manual. Kombinasi paling sering gagal adalah
+`MQTT_USE_TLS 0` dengan port 8883 (atau sebaliknya): broker TLS menjawab
+`Protocol error`, bukan pesan yang menjelaskan.
+
+`config.h` masuk `.gitignore`. Jangan commit. **Jangan** menyalin password
+device ke dokumentasi atau commit — sumbernya `.env` di VPS, dibaca dengan
+`grep ^MQTT_DEVICE_PASSWORD= .env` di server.
+
+Verifikasi cepat tanpa membuka serial:
+
+```bash
+ssh kopi-vps "docker logs --since 2m kopi-mosquitto | grep fermenter-01-"
+# harus muncul: as fermenter-01-xxxxxx (p4, c1, k30, u'fermenter-01')
+#               negotiated TLSv1.2 cipher ECDHE-ECDSA-AES256-GCM-SHA384
+```
 
 Tanpa `config.h`, compile berhenti dengan:
 
@@ -323,8 +340,8 @@ dan **boleh** ditimpa dari `config.h`.
 
 ```bash
 arduino-cli board list
-arduino-cli compile --profile esp32 --build-path /tmp/kopi-m1 firmware/monitoring-kopi
-arduino-cli upload  --profile esp32 --build-path /tmp/kopi-m1 -p /dev/ttyUSB0 firmware/monitoring-kopi
+arduino-cli compile --profile esp32 --build-path /tmp/kopi-tls firmware/monitoring-kopi
+arduino-cli upload  --profile esp32 --build-path /tmp/kopi-tls -p /dev/ttyUSB0 firmware/monitoring-kopi
 arduino-cli monitor -p /dev/ttyUSB0 -c baudrate=115200
 ```
 
@@ -334,7 +351,34 @@ Port bisa `/dev/ttyUSB0` (CP210x/CH340) atau `/dev/ttyACM0` (native USB). Hentik
 > Pakai `tools/serial-monitor.py` (urutan reset: DTR deassert → RTS assert →
 > tunggu 0,2 s → RTS deassert). Urutan salah membuat board masuk download mode.
 
-### 5.5 Perintah serial firmware v1.1
+### 5.4a Build TLS (v1.2.0) — ukuran & heap terukur
+
+| Build | Flash | Global RAM | Heap saat boot | Heap setelah TLS |
+|---|---|---|---|---|
+| `MQTT_USE_TLS 0` | 1.046.586 B (79%) | 84.444 B (25%) | — | — |
+| `MQTT_USE_TLS 1` | **1.139.346 B (86%)** | 84.988 B (25%) | **161.388 B** | **114.300–114.600 B** |
+
+Biaya TLS ≈ **92 KB flash** dan **≈45 KB heap** saat sesi aktif. Sisa heap
+≈114 KB masih cukup untuk buffer 1 jam (360 record) dan JSON config.
+
+Log yang harus muncul setelah boot:
+
+```text
+[NET] TLS aktif, CA 2730 byte, handshake timeout 15 s
+[MQTT] connect mqtt.iqbalaja.my.id:8883 (TLS)
+[MQTT] terhubung TLS dalam 3429 ms, heap 114612 (-45044 sejak boot)
+```
+
+Bila handshake gagal, firmware mencetak pesan mbedTLS asli
+(`g_wifiClient.lastError()`), mis. `X509 - Certificate verification failed` —
+bukan hanya `state=-2` dari PubSubClient. Ini yang membedakan CA salah,
+hostname tidak cocok, dan sertifikat kedaluwarsa.
+
+`ca-roots.h` berisi **dua** akar Let's Encrypt (ISRG Root X1 + X2) dalam satu
+buffer PEM. Perbarui hanya bila rantai Let's Encrypt berubah:
+<https://letsencrypt.org/certificates/>.
+
+### 5.5 Perintah serial firmware v1.2
 
 | Perintah | Fungsi |
 |---|---|

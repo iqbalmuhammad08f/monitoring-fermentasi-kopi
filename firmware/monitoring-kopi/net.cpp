@@ -10,9 +10,19 @@
 #include <math.h>
 #include <time.h>
 
-#include "app-config.h"
-#include "ring-buffer.h"
+// PENTING: settings.h (yang memuat config.h) harus di-include DULU. Ia yang
+// mendefinisikan MQTT_USE_TLS/MQTT_PORT; kalau `#if MQTT_USE_TLS` dievaluasi
+// sebelum itu, nilainya terbaca 0 dan header TLS tidak ikut — compile bisa
+// lolos secara kebetulan lewat include transitif, lalu gagal di build lain.
 #include "settings.h"
+
+#if MQTT_USE_TLS
+#include <NetworkClientSecure.h>
+#endif
+
+#include "app-config.h"
+#include "ca-roots.h"
+#include "ring-buffer.h"
 #include "telemetry.h"
 #include "valve.h"
 
@@ -57,7 +67,16 @@ bool g_bootEventSent = false;
 // menyentuh API WiFi dari core lain.
 volatile int8_t g_rssi = 0;
 
+// ---------------------------------------------------------------- transport
+// Objek transport DIBUAT DI SINI tetapi hanya DISENTUH oleh networkTask
+// (core 0). Loop utama tidak pernah memanggil connect/read/write, sehingga
+// handshake TLS (yang memakan puluhan sampai ratusan ms) tidak pernah
+// memperpanjang gap loop.
+#if MQTT_USE_TLS
+NetworkClientSecure g_wifiClient;
+#else
 WiFiClient g_wifiClient;
+#endif
 PubSubClient g_mqtt(g_wifiClient);
 QueueHandle_t g_outQueue = nullptr;
 
@@ -285,24 +304,62 @@ bool mqttConnect() {
   snprintf(clientId, sizeof(clientId), "%s-%s", DEVICE_ID, bootId);
 
   setState(NET_MQTT_CONNECTING);
-  Serial.printf("[MQTT] connect %s:%d\n", MQTT_HOST, MQTT_PORT);
+  Serial.printf("[MQTT] connect %s:%d%s\n", MQTT_HOST, MQTT_PORT,
+                MQTT_USE_TLS ? " (TLS)" : "");
 
   const char* user = MQTT_USERNAME[0] ? MQTT_USERNAME : nullptr;
   const char* pass = MQTT_PASSWORD[0] ? MQTT_PASSWORD : nullptr;
 
+#if MQTT_USE_TLS
+  // Heap SEBELUM handshake dicatat supaya bisa dibandingkan dengan heap setelah
+  // terhubung. Handshake mbedTLS mengalokasikan buffer besar sementara; bila
+  // sisa heap tidak cukup, kegagalan akan terlihat di sini, bukan berupa
+  // reboot misterius.
+  const uint32_t heapBefore = ESP.getFreeHeap();
+  const uint32_t tlsStartMs = millis();
+#endif
+
   const bool ok = g_mqtt.connect(
       clientId, user, pass,
       g_topicStatus, 1, /*willRetain=*/true, "offline");
+
+#if MQTT_USE_TLS
+  const uint32_t tlsElapsedMs = millis() - tlsStartMs;
+  const uint32_t heapAfter = ESP.getFreeHeap();
+#endif
+
   if (!ok) {
+#if MQTT_USE_TLS
+    // lastError() mengembalikan pesan mbedTLS yang sebenarnya, bukan hanya
+    // kode angka PubSubClient. Tanpa ini, "state=-2" tidak memberi tahu apakah
+    // penyebabnya CA salah, hostname tidak cocok, atau sertifikat kedaluwarsa.
+    char tlsErr[160] = {0};
+    g_wifiClient.lastError(tlsErr, sizeof(tlsErr));
+    Serial.printf("[MQTT] gagal, state=%d, %lu ms, heap %lu->%lu (-%ld)\n",
+                  g_mqtt.state(), (unsigned long)tlsElapsedMs,
+                  (unsigned long)heapBefore, (unsigned long)heapAfter,
+                  (long)heapBefore - (long)heapAfter);
+    Serial.printf("[MQTT] tls: %s\n", tlsErr[0] ? tlsErr : "(tidak ada pesan)");
+    // Socket TLS yang gagal harus ditutup eksplisit. Bila tidak, sisa sesi
+    // mbedTLS menahan buffer dan percobaan berikutnya bisa gagal karena heap.
+    g_wifiClient.stop();
+#else
     Serial.printf("[MQTT] gagal, state=%d\n", g_mqtt.state());
+#endif
     g_mqttNextAttemptMs = millis() + MQTT_RETRY_MS;
     return false;
   }
 
   g_mqttSubscribed = false;
   g_reconnectCount++;
+#if MQTT_USE_TLS
+  Serial.printf("[MQTT] terhubung TLS dalam %lu ms, heap %lu (-%ld sejak boot)\n",
+                (unsigned long)tlsElapsedMs, (unsigned long)ESP.getFreeHeap(),
+                (long)heapBefore - (long)ESP.getFreeHeap());
+#else
   Serial.printf("[MQTT] terhubung (reconnect #%lu)\n",
                 (unsigned long)g_reconnectCount);
+#endif
 
   // Koneksi baru: pengiriman sebelumnya tidak terkonfirmasi. Record yang masih
   // ada di buffer dikirim ulang (duplikat mungkin, kehilangan tidak).
@@ -550,6 +607,23 @@ const char* netStateName(NetState state) {
 void netBegin() {
   buildTopics();
   g_outQueue = xQueueCreate(OUT_QUEUE_LEN, sizeof(OutMessage));
+
+#if MQTT_USE_TLS
+  // Satu buffer berisi DUA akar (X1+X2); mbedTLS mem-parse keduanya sebagai
+  // anchor kepercayaan. String berada di flash (constexpr), bukan salinan RAM:
+  // NetworkClientSecure hanya menyimpan POINTER ke CA, tidak menyalinnya.
+  g_wifiClient.setCACert(certs::ISRG_ROOTS_PEM);
+  // Default library 120 s terlalu panjang: broker yang tidak menjawab akan
+  // menahan task jaringan sampai 2 menit dan menunda telemetry. 15 s cukup
+  // untuk RTT < 1 s, dan tetap di dalam MQTT_RETRY_MS 5 s + backoff WiFi.
+  g_wifiClient.setHandshakeTimeout(MQTT_TLS_HANDSHAKE_TIMEOUT_S);
+  Serial.printf("[NET] TLS aktif, CA %u byte, handshake timeout %u s\n",
+                (unsigned)strlen(certs::ISRG_ROOTS_PEM),
+                (unsigned)MQTT_TLS_HANDSHAKE_TIMEOUT_S);
+#else
+  Serial.println(F("[NET] TLS nonaktif (MQTT_USE_TLS=0) — hanya untuk LAN/dev"));
+#endif
+
   g_mqtt.setServer(MQTT_HOST, MQTT_PORT);
   g_mqtt.setBufferSize(MQTT_BUFFER_SIZE);
   g_mqtt.setKeepAlive(MQTT_KEEPALIVE_S);
@@ -562,7 +636,11 @@ void netBegin() {
 }
 
 void netStartTask() {
-  xTaskCreatePinnedToCore(networkTask, "kopi-net", 8192, nullptr, 1, nullptr,
+  // Stack 8 KB cukup untuk WiFiClient polos, TIDAK untuk mbedTLS: handshake
+  // memakai rantai sertifikat (leaf + 3 CA) dan buffer record. 12 KB dipilih
+  // setelah mengukur heap pada build TLS; kegagalan stack muncul sebagai
+  // panic "Stack canary watchpoint triggered (kopi-net)" yang sulit dilacak.
+  xTaskCreatePinnedToCore(networkTask, "kopi-net", 12288, nullptr, 1, nullptr,
                           /*core=*/0);
 }
 

@@ -30,8 +30,9 @@
 #endif
 
 // ================================================================ versi build
+// v1.1.0 → v1.2.0 (M4.1): MQTT TLS 8883 + CA root ISRG tersemat.
 #ifndef FIRMWARE_VERSION
-#define FIRMWARE_VERSION "1.1.0"
+#define FIRMWARE_VERSION "1.2.0"
 #endif
 
 // Build dev mengaktifkan perintah serial SIM (injeksi alkohol virtual) dan
@@ -89,14 +90,30 @@
 #endif
 
 // ================================================================ MQTT
+// Port diturunkan dari MQTT_USE_TLS bila config.h tidak menyebutkannya:
+// TLS selalu 8883, plaintext selalu 1883. Menulis port manual yang tidak cocok
+// dengan mode transport adalah kesalahan konfigurasi yang paling sering terjadi
+// (broker TLS menolak klien plaintext dengan "Protocol error").
+#ifndef MQTT_USE_TLS
+#define MQTT_USE_TLS 1
+#endif
+
 #ifndef MQTT_PORT
+#if MQTT_USE_TLS
+#define MQTT_PORT 8883
+#else
 #define MQTT_PORT 1883
+#endif
+#endif
+
+// Batas waktu handshake TLS. Library default 120 s — terlalu lama untuk alat
+// yang harus tetap mengirim telemetry; 15 s memberi ruang untuk RTT buruk
+// tanpa menahan task jaringan bermenit-menit.
+#ifndef MQTT_TLS_HANDSHAKE_TIMEOUT_S
+#define MQTT_TLS_HANDSHAKE_TIMEOUT_S 15
 #endif
 #ifndef MQTT_TOPIC_PREFIX
 #define MQTT_TOPIC_PREFIX "kopi/v1"
-#endif
-#ifndef MQTT_USE_TLS
-#define MQTT_USE_TLS 0
 #endif
 #ifndef MQTT_BUFFER_SIZE
 #define MQTT_BUFFER_SIZE 2048  // payload config ~1 KB, PRD maks 4 KB
@@ -104,6 +121,10 @@
 #ifndef MQTT_KEEPALIVE_S
 #define MQTT_KEEPALIVE_S 30
 #endif
+// Timeout baca/tulis socket. Saat TLS, nilai ini juga membatasi berapa lama
+// satu publish boleh menunggu ACK TCP sebelum dianggap gagal. 5 s dipertahankan
+// karena terukur cukup pada link 4G/WiFi rumahan; handshake punya timeout
+// sendiri (MQTT_TLS_HANDSHAKE_TIMEOUT_S).
 #ifndef MQTT_SOCKET_TIMEOUT_S
 #define MQTT_SOCKET_TIMEOUT_S 5
 #endif

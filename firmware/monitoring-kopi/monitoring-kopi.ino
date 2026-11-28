@@ -1,5 +1,5 @@
 // ============================================================================
-//  MONITORING FERMENTASI KOPI — firmware v1.1 (M1)
+//  MONITORING FERMENTASI KOPI — firmware v1.2 (M1 + TLS M4.1)
 // ----------------------------------------------------------------------------
 //  Scheduler non-blocking berbasis millis():
 //    sampling sensor      : 2 s   (ADS1115 dibaca bertahap, tak memblokir)
@@ -7,11 +7,13 @@
 //    evaluasi katup       : 1 s   (konfirmasi sampel ikut agregat 10 s)
 //    heartbeat            : 30 s
 //  Semua I/O jaringan di task terpisah (core 0); loop ini tidak pernah
-//  memanggil WiFi/MQTT sehingga tetap < 20 ms.
+//  memanggil WiFi/MQTT/TLS sehingga tetap < 20 ms. Sejak v1.2.0 transport
+//  memakai TLS (WiFiClientSecure + ISRG Root X1/X2), dan handshake berjalan
+//  di task jaringan — bukan di loop.
 //
 //  Logika katup hanya di sini (CONVENTIONS §5). Fail-closed saat boot/error.
 //
-//  Build: arduino-cli compile --profile esp32 --build-path /tmp/kopi-m1 \
+//  Build: arduino-cli compile --profile esp32 --build-path /tmp/kopi-tls \
 //           firmware/monitoring-kopi
 // ============================================================================
 

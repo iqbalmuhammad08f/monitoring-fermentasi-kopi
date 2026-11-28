@@ -56,6 +56,9 @@ Aturan:
 - [x] Relay default HIGH saat boot (fail-closed) — terkonfirmasi
 - [ ] Konfirmasi merk/tipe modul ADS1115 (belum dicatat fisik)
 - [ ] Konfirmasi merk/tipe modul pH (belum dicatat fisik)
+  > **Masih terbuka per 28 Nov 2026.** Kedua modul sudah terbaca (ADS @0x48,
+  > pH di A2), tetapi merek/tipe fisik belum difoto/dicatat. Ini tidak
+  > memblokir firmware; yang terpengaruh hanya ketepatan absolut pembacaan.
 - [ ] Konfirmasi nilai `RL` modul MQ-3 (belum diukur resistor) — **nilai 10 kΩ dipakai sebagai asumsi**; bila ternyata 1 kΩ, `R0` dan semua ambang alkohol harus dihitung ulang
 - [x] MQ-3 sudah burn-in ≥ 24 jam — **terverifikasi**: Vout naik 0,0244 → 0,259 V, stdev 1 mV (27 Nov malam)
 - [ ] Ukur tegangan A2 saat probe di buffer pH 7 → **hasil 2,6634 V** (target 2,50 V; perlu kalibrasi 2 titik)
@@ -229,11 +232,19 @@ Aturan:
 - [x] NTP sync + flag `time_synced`
 - [x] MQTT connect, LWT `offline`, reconnect otomatis
 - [~] Publish `telemetry` QoS 1 dengan `msg_id` + `seq` (NVS)
+  > **Masih `~` per 28 Nov 2026, dan tetap akan `~`.** PubSubClient 2.8.0 tidak
+  > bisa publish QoS 1 (lihat catatan di bawah); mitigasinya `msg_id` + buffer
+  > replay + dedupe backend, bukan QoS 1. `[x]` akan menyesatkan.
 - [x] Heartbeat 30 s
 
 **AC:** broker restart → reconnect ≤ 60 s; timestamp valid setelah NTP.
 
 > **Lulus 27 Nov 2026.**
+>
+> **Diuji ulang dengan TLS 8883, 28 Nov 2026 (v1.2.0):** broker di-restart saat
+> alat online → alat reconnect otomatis dalam **< 60 s** dengan TLS baru
+> (handshake 3,4–4,5 s), `0 celah seq`, 0 duplikat. Jadi AC "reconnect ≤ 60 s"
+> tetap berlaku setelah transport berubah.
 >
 > | Uji | Hasil |
 > |---|---|
@@ -448,6 +459,11 @@ Aturan:
 > **Build production** `-DKOPI_DEV_FEATURES=0` diverifikasi compile bersih
 > (1.039.738 byte, 2,7 KB lebih kecil) dan seluruh string perintah dev
 > (`SIM`/`CAL`/`ADSTEST`) hilang dari binary — tidak bisa dipakai di lapangan.
+>
+> **Tambahan 28 Nov 2026 (setelah TLS):** pada sesi v1.2.0, heap stabil di
+> **114.300–114.600 B** selama 15 menit pengamatan (heartbeat tiap 30 s,
+> `fail 0`, `retry 0`). Nilai ini **bukan** pengganti uji soak 24 jam — hanya
+> menunjukkan tidak ada kebocoran cepat setelah handshake TLS.
 >
 > `[~]` Uji 24 jam akan dijalankan bersamaan M4.2 (butuh alat menyala semalam).
 > Catatan: buffer RAM hilang saat reboot (PRD §13.4), jadi uji 24 jam harus
@@ -968,13 +984,60 @@ Aturan:
 **Dependency:** M3 selesai.
 
 ### M4.1 Integrasi
-- [ ] ESP32 nyata → broker → backend → dashboard
-- [ ] Firmware TLS: `WiFiClientSecure` + CA root, `MQTT_HOST=mqtt.iqbalaja.my.id`, `MQTT_PORT=8883`
-- [ ] Ukur ulang gap loop < 20 ms setelah TLS (handshake berjalan di task jaringan)
-- [ ] Hapus mock/seed dari jalur produksi
-- [ ] Data seed tetap tersedia sebagai fallback demo
+- [x] ESP32 nyata → broker → backend → dashboard
+- [x] Firmware TLS: `WiFiClientSecure` + CA root, `MQTT_HOST=mqtt.iqbalaja.my.id`, `MQTT_PORT=8883`
+- [x] Ukur ulang gap loop < 20 ms setelah TLS (handshake berjalan di task jaringan)
+- [x] Hapus mock/seed dari jalur produksi
+- [x] Data seed tetap tersedia sebagai fallback demo
+- [ ] Kalibrasi & verifikasi sensor dengan alat ukur pembanding (menunggu buffer pH)
 
 **AC:** data alat nyata muncul ≤ 2 detik setelah publish.
+
+> **LULUS 28 Nov 2026 23:06–23:15 WIB — dengan ALAT NYATA (firmware v1.2.0).**
+>
+> | Uji | Hasil terukur |
+> |---|---|
+> | Compile TLS | 1.139.346 B (86%) flash; non-TLS 1.046.586 B (79%) → **+92 KB** |
+> | Heap boot → setelah TLS | 161.388 B → **114.612 B** (**−45.044 B**, sesuai perkiraan 35–45 KB) |
+> | Waktu handshake TLS | **3.429 / 3.656 / 4.101 ms** (3 percobaan) |
+> | Broker menerima | `as fermenter-01-513e38 (p4, c1, k30, u'fermenter-01')` |
+> | Cipher | `negotiated TLSv1.2 cipher ECDHE-ECDSA-AES256-GCM-SHA384` |
+> | Telemetry → DB | masuk, `recorded_at`→`received_at` ≈ **0,7 s** (di bawah AC 2 s) |
+> | `config` PUT → ACK | v2 **applied**, `ph_max` 5,7 tersimpan di alat |
+> | `command open` → ACK | HTTP 200, **655 ms**, `valve_state:"open"` |
+> | `command auto` → ACK | HTTP 200, **661 ms**, `valve_state:"closed"` |
+> | **Gap loop setelah TLS** | **11,06 ms** (sebelum TLS 11,03 ms) — 0 iterasi > 20 ms |
+> | Broker di-restart | alat reconnect otomatis, **0 celah `seq`**, 0 duplikat, 0 invalid |
+> | Firmware di DB | `firmware_version` = `1.2.0` |
+>
+> **Celah `seq` 509/509/496 — bukan kehilangan data.** `seq` direservasi per
+> blok 512 di NVS, jadi setiap reboot memulai blok baru dan menyisakan sisa blok
+> sebelumnya (CONVENTIONS §10, M1.1). Sesi ini melakukan 3× reboot (1× reflash,
+> 2× serial monitor). Dalam satu sesi tanpa reboot, celahnya **0** — dibuktikan
+> pada uji reconnect broker di atas.
+>
+> **Verifikasi keamanan TLS — diuji dengan build sengaja salah, bukan diasumsikan:**
+>
+> | Skenario | Hasil serial |
+> |---|---|
+> | CA salah (PEM palsu) | `X509 - The CRT/CRL/CSR format is invalid` — gagal 85 ms, heap −1,3 KB |
+> | `MQTT_HOST` = IP langsung `104.234.177.60` (CA benar) | `X509 - Certificate verification failed` — gagal 2.196 ms |
+>
+> Uji kedua membuktikan **verifikasi hostname aktif**: sertifikat sah dan CA
+> benar, tetapi SAN tidak cocok dengan IP, jadi koneksi ditolak. Artinya
+> `setInsecure()` tidak dipakai dan MITM tidak bisa menyamar sebagai broker.
+> Kedua build uji sudah dihapus; firmware akhir dikembalikan ke hostname benar
+> dan terbukti `online` lagi.
+>
+> **Kesimpulan gap loop:** TLS **tidak** menambah gap loop. Handshake berjalan
+> di `networkTask` (core 0), dan loop core 1 hanya membaca snapshot. Selisih
+> 0,03 ms berada di dalam noise pengukuran.
+>
+> **Catatan yang harus dibaca sebelum menyimpulkan akurasi sensor:**
+> `ph_v` = 2,852 V dan `mq3_v` = 0,045 V pada sesi ini. `ethanol_mg_l` = `null`
+> karena `mq3_v` di bawah ambang valid. pH 5,06 masih memakai koefisien contoh
+> PRD, **bukan** hasil buffer asli — M0.4 poin kalibrasi pH tetap `[ ]`.
+> Angka-angka ini membuktikan **transport**, bukan akurasi pengukuran.
 
 > **Catatan TLS:** heap terukur 166 KB bebas, handshake TLS butuh ~35–45 KB sehingga aman.
 > `MQTT_DEVICE_PASSWORD` di `.env` VPS **wajib sama** dengan `config.h` alat — ini penyebab

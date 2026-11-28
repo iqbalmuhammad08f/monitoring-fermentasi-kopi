@@ -13,21 +13,27 @@
 #define WIFI_PASSWORD "isi-password-wifi"
 
 // ===== MQTT =====
-// Gunakan IP host di LAN, bukan "localhost": ESP32 bukan proses di host.
-#define MQTT_HOST "192.168.1.100"
-#ifndef MQTT_PORT
-#define MQTT_PORT 1883
-#endif
-// M2.5 akan mengaktifkan autentikasi broker. Selama allow_anonymous true,
-// biarkan kosong.
-#define MQTT_USERNAME ""
-#define MQTT_PASSWORD ""
+// PRODUKSI (M4.1): TLS ke broker VPS. 1883 TIDAK diekspos ke internet, jadi
+// firmware yang menunjuk 1883 hanya akan timeout tanpa pesan yang jelas.
+#define MQTT_HOST "mqtt.iqbalaja.my.id"
+// Jangan tulis MQTT_PORT: settings.h menurunkannya dari MQTT_USE_TLS
+// (TLS -> 8883, non-TLS -> 1883). Port manual yang salah adalah penyebab
+// "Protocol error" yang paling sering.
+#define MQTT_USE_TLS 1
+
+// User device = DEVICE_ID (ACL Mosquitto memakai pola `kopi/v1/%u/...`).
+#define MQTT_USERNAME "fermenter-01"
+#define MQTT_PASSWORD "isi-password-device"
+
 #ifndef DEVICE_ID
 #define DEVICE_ID "fermenter-01"
 #endif
 #ifndef MQTT_TOPIC_PREFIX
 #define MQTT_TOPIC_PREFIX "kopi/v1"
 #endif
+
+// Dev LAN tanpa TLS: set MQTT_USE_TLS 0 dan MQTT_HOST ke IP host broker.
+// Port otomatis menjadi 1883. Jangan pakai kombinasi TLS=0 ke broker produksi.
 
 // ===== Pin (PRD §13.1) =====
 // Sudah punya default di settings.h; ubah hanya bila wiring berbeda.
