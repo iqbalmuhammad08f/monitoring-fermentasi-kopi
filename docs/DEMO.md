@@ -7,10 +7,10 @@ Target: demo end-to-end **< 3 menit** tanpa henti di tengah jalan, plus rencana 
 ## 1. Checklist H-1
 
 ### Sistem
-- [ ] `docker compose up -d` dan `docker compose ps` (semua `healthy`)
-- [ ] Backend jalan, `curl http://localhost:3000/api/health` → 200
-- [ ] Frontend jalan dan bisa dibuka
-- [ ] Data seed tersedia (`npm run seed:demo`)
+- [ ] `docker compose ps` di VPS (semua `healthy`)
+- [ ] Backend hidup: `curl -s https://iqbalaja.my.id/api/health` → 200
+- [ ] Frontend terbuka di `https://iqbalaja.my.id`
+- [ ] **Tidak** menjalankan `seed:demo` di produksi (data sintetis bercampur data alat)
 - [ ] Log backend bersih dari error berulang
 
 ### Alat
@@ -24,9 +24,14 @@ Target: demo end-to-end **< 3 menit** tanpa henti di tengah jalan, plus rencana 
 
 ### Jaringan
 - [ ] WiFi lokasi stabil; catat RSSI
-- [ ] `MQTT_HOST` di `config.h` benar (IP host, bukan `localhost`)
-- [ ] Broker bisa diakses dari perangkat lain di LAN
+- [ ] `MQTT_HOST` di `config.h` benar: `mqtt.iqbalaja.my.id`, port **8883** (TLS)
+- [ ] Broker bisa dijangkau dari lokasi: `mosquitto_pub -h mqtt.iqbalaja.my.id -p 8883 --cafile ...`
+- [ ] Dashboard di `https://iqbalaja.my.id` terbuka dari perangkat lain (bukan `localhost`)
 - [ ] Cadangan: hotspot ponsel dengan SSID/password yang sama
+
+> **Bila VPS tidak dipakai saat demo** (mis. demo di LAN), jalankan Compose di laptop dan
+> arahkan `MQTT_HOST` ke IP host di LAN serta `MQTT_PORT` 1883. Jangan lupa reflash — nilai
+> ini dikompilasi ke firmware, bukan disimpan di NVS.
 
 ### Presentasi
 - [ ] Browser dalam mode incognito (tanpa cache lama), satu tab saja
@@ -76,9 +81,9 @@ Target: demo end-to-end **< 3 menit** tanpa henti di tengah jalan, plus rencana 
 
 | Masalah | Tindakan cepat |
 |---|---|
-| Sensor MQ-3 tidak naik | Pakai data seed + jelaskan "nilai ini dari rekaman"; jangan mengaku live |
+| Sensor MQ-3 tidak naik | Jelaskan lewat grafik histori + event katup; jangan mengaku live. Seed hanya untuk latihan di lokal |
 | pH `null` | Tunjukkan badge sensor error sebagai bukti validasi bekerja |
-| Alat offline | Cek `docker compose ps`, `MQTT_HOST`, WiFi; fallback ke data seed |
+| Alat offline | Cek `docker compose ps`, `MQTT_HOST`/`MQTT_PORT` di `config.h`, WiFi; tunjukkan grafik histori terakhir |
 | Backend mati | `docker compose restart`, cek log; fallback screenshot |
 | WebSocket putus | Dashboard tetap update via polling; tunjukkan badge koneksi |
 | Katup tidak bergerak | Cek relay & catu 12 V; fallback jelaskan lewat event log |
@@ -89,18 +94,20 @@ Aturan: **jangan men-debug live lebih dari 20 detik.** Beralih ke cadangan dan l
 
 ---
 
-## 5. Reset cepat sebelum demo
+## 5. Cek cepat sebelum demo
+
+Alat harus hadir: data sintetis tidak boleh dicampur dengan data alat nyata di produksi.
 
 ```bash
-# Reset data demo
-cd apps/api && npm run seed:reset && npm run seed:demo
-
-# Restart semua service
-docker compose restart
-
 # Cek status
 docker compose ps
-curl -s http://localhost:3000/api/health
+curl -s https://iqbalaja.my.id/api/health
+
+# Restart semua service (produksi)
+docker compose --profile app restart
+
+# Data demo SINTETIS — hanya bila alat tidak hadir, dan hapus setelahnya
+# cd apps/api && npm run seed:reset
 ```
 
 Untuk alat: tekan tombol EN pada ESP32 (reboot), lalu tunggu LED lambat (online).
@@ -110,7 +117,7 @@ Untuk alat: tekan tombol EN pada ESP32 (reboot), lalu tunggu LED lambat (online)
 ## 6. Setelah demo
 
 - Matikan katup manual, kembalikan AUTO.
-- `docker compose down` bila tidak dipakai.
+- `docker compose down` hanya bila memang tidak dipakai (produksi: biarkan jalan).
 - Catat kejadian tak terduga untuk perbaikan (`docs/TASKS.md` M4.4).
 - Simpan log demo: `docker compose logs > demo-$(date +%F).log`.
 

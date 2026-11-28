@@ -2,7 +2,7 @@
 
 Sistem monitoring fermentasi kopi berbasis ESP32. Alat membaca lima besaran (suhu must, suhu udara, kelembaban, pH, dan estimasi alkohol), mengirim data lewat MQTT, lalu menampilkannya di dashboard near real-time. Satu katup gas buang dikendalikan otomatis berdasarkan bacaan MQ-3 dan bisa di-override manual dari dashboard.
 
-> **Status: M2 — backend & database selesai, terverifikasi dengan ALAT NYATA.**
+> **Status: M3 dimulai — M0, M1, M2 selesai dan terverifikasi dengan ALAT NYATA.**
 > Alat `fermenter-01` terhubung ke broker ber-autentikasi (`u'fermenter-01'`),
 > telemetry masuk PostgreSQL dengan latensi **≈1 detik**, config & command
 > round-trip ter-ACK (`applied`), dan dedupe terbukti pada `msg_id` asli alat
@@ -11,6 +11,17 @@ Sistem monitoring fermentasi kopi berbasis ESP32. Alat membaca lima besaran (suh
 > `(device_id, msg_id)`, REST `/api/health|overview|readings|config`, dan broker
 > ber-autentikasi (ACL per device). Bukti uji ada di [`docs/TASKS.md`](docs/TASKS.md)
 > (M2.1–M2.5).
+>
+> **M3 (berjalan):** WebSocket `/ws`, `POST /api/valve`, `PUT /api/config`, dan
+> dashboard di `apps/web`. `apps/web` sudah **tidak kosong** — berisi frontend
+> React 19 + Vite 8 + Tailwind 4 yang sedang dirombak agar cocok dengan kontrak
+> backend (5 sensor, `mg/L`, panel katup AUTO/MANUAL). Frontend **tidak** bicara
+> langsung ke MQTT; semua data lewat REST + WebSocket backend
+> (lihat `CONVENTIONS.md` §10).
+>
+> **Infrastruktur:** VPS `104.234.177.60` + domain **`iqbalaja.my.id`** sudah
+> tersedia. DNS `@`, `www`, `mqtt` mengarah ke VPS. Rencana MQTT produksi: TLS 8883
+> di `mqtt.iqbalaja.my.id` (firmware perlu `WiFiClientSecure` + reflash, M4.1).
 >
 > Firmware v1.1 (M1) sudah berjalan di alat nyata: telemetry 10 s sesuai PRD
 > §12.2, buffer RAM 360 record replay `oldest-first`, state machine katup
@@ -65,16 +76,16 @@ flowchart LR
 | Broker | Eclipse Mosquitto 2 (auth + ACL per device) |
 | Backend | Node.js 24, TypeScript 5.9, NestJS 12, Prisma 7.10.1 |
 | Database | PostgreSQL 16 |
-| Frontend | Menyesuaikan tim frontend (REST + WebSocket) |
-| Deployment | Docker Compose (backend, broker, DB, reverse proxy) |
+| Frontend | React 19, TypeScript, Vite 8, Tailwind 4, Recharts 3, socket.io-client |
+| Deployment | Docker Compose (backend, broker, DB, reverse proxy) di VPS `104.234.177.60` |
 
 ## Struktur repo
 
 ```text
 .
 ├── apps/
-│   ├── api/                    # NestJS + Prisma (M2)
-│   └── web/                    # dashboard (M3–M4)
+│   ├── api/                    # NestJS + Prisma (M2, M3 berjalan)
+│   └── web/                    # dashboard React + Vite (M3–M4)
 ├── firmware/
 │   ├── monitoring-kopi/        # sketch Arduino + sketch.yaml (M1)
 │   └── diagnostik/             # alat uji hardware M0.4 (bukan produksi)
@@ -179,9 +190,10 @@ curl -s 'localhost:3000/api/readings?interval=5m' | jq '.count'
 ```
 
 Ingest berjalan otomatis: backend subscribe `kopi/v1/+/telemetry`, `+/event`,
-`+/status`. Broker menolak anonymous sejak M2.5 — kredensial ada di `.env`
-(`MQTT_USERNAME`/`MQTT_PASSWORD`). Cara menjalankan lengkap, migrasi, seed, dan
-cek database ada di [`docs/SETUP.md`](docs/SETUP.md) §6.
+`+/status` (dan sejak M3 `+/config/ack`, `+/command/ack`). Broker menolak anonymous
+sejak M2.5 — kredensial ada di `.env` (`MQTT_USERNAME`/`MQTT_PASSWORD`). Cara
+menjalankan lengkap, migrasi, seed, dan cek database ada di
+[`docs/SETUP.md`](docs/SETUP.md) §6.
 
 Verifikasi:
 
@@ -190,7 +202,22 @@ python3 tools/verify-m2-ingest.py
 python3 tools/verify-m2-broker.py
 ```
 
-> Frontend (M3) belum tersedia; `apps/web` masih kosong.
+> **Frontend (M3) sedang dikerjakan.** `apps/web` sudah berisi kode frontend React,
+> tetapi lapisan datanya masih memakai kontrak perangkat lain dan sedang dirombak
+> ke `/api/overview` + `/api/readings` + WebSocket `/ws`. Lihat `docs/TASKS.md` M3.
+
+## Deployment
+
+VPS `104.234.177.60`, domain `iqbalaja.my.id` (DNS `@`, `www`, `mqtt` → VPS).
+
+| Komponen | Rencana |
+|---|---|
+| Web + API | `https://iqbalaja.my.id` (reverse proxy Caddy, satu origin) |
+| MQTT alat | `mqtts://mqtt.iqbalaja.my.id:8883` (TLS, firmware perlu reflash) |
+| Broker internal | `mosquitto:1883` hanya di jaringan Docker, tidak diekspos |
+| Backup | `pg_dump` harian di luar volume container |
+
+> Port 1883 **tidak** dibuka ke internet. Hanya 22/80/443/8883.
 
 ## Dokumentasi
 
@@ -208,8 +235,8 @@ python3 tools/verify-m2-broker.py
 
 Dashboard **tanpa login**. Siapa pun yang bisa membuka URL dapat melihat data, mengontrol katup, dan mengubah pengaturan.
 
-- Jalankan di LAN saat pengembangan.
-- Jangan ekspos port backend/MQTT langsung ke internet.
+- Development di LAN; produksi di VPS di belakang reverse proxy.
+- Jangan ekspos port backend (3000) atau MQTT (1883) langsung ke internet.
 - Broker sudah menolak anonymous (M2.5); ACL membatasi device ke topiknya sendiri.
   `infra/mosquitto/passwd` dan semua `.env` tidak pernah di-commit.
 - Untuk demo publik, pasang **Basic Auth di reverse proxy** (Caddy/Nginx) dan gunakan MQTT TLS.

@@ -75,11 +75,18 @@ Aturan:
 > Sisa item 2–4 tidak memblokir M1 (semua task M1 sudah berjalan) dan tidak memblokir M2. Yang masih menunggu: kalibrasi pH dengan buffer asli dan uji uap alkohol untuk memverifikasi ambang nyata.
 
 ### M0.5 Blocker yang harus diselesaikan
-- [ ] Akses VPS & domain (atau putuskan: demo di LAN)
+- [x] Akses VPS & domain → **VPS `104.234.177.60`** (Ubuntu 24.04.3, 5,8 GB RAM, 50 GB bebas) + domain **`iqbalaja.my.id`**
 - [ ] Keputusan Basic Auth reverse proxy untuk demo publik
 - [x] Deadline final dikonfirmasi → **4 minggu** (M1 minggu 1, M2 minggu 2, M3 minggu 3, M4 minggu 4)
 
-> Status 27 Nov 2026: VPS/domain dan Basic Auth **ditunda** — keputusan menyusul. Rencana sementara: demo di LAN. Ini blocker deployment (M4.3), bukan blocker M1–M3.
+> Status 27 Nov 2026: VPS/domain dan Basic Auth **ditunda**. **Diperbarui 28 Nov 2026: akses VPS &
+> domain sudah ada** — DNS `@`, `www`, dan `mqtt` mengarah ke `104.234.177.60`. Rencana "demo di
+> LAN" (PRD §8.5) diganti deploy VPS. Keputusan Basic Auth masih terbuka dan baru relevan saat
+> demo publik (M4.3).
+>
+> Kondisi VPS saat serah terima: **belum ada** Docker/Podman, Nginx, Caddy, maupun certbot;
+> `ufw` inactive; **hanya port 22 terbuka**. Jadi M4.3 dimulai dari nol: amankan akses (ganti
+> password + SSH key), `ufw` 22/80/443/8883, install Docker Compose, lalu deploy.
 
 ---
 
@@ -728,6 +735,30 @@ Aturan:
 
 **Dependency:** M2 selesai; M1.6 & M1.7 untuk ACK.
 
+> **Baseline frontend (28 Nov 2026).** `apps/web` sudah **berisi** kode frontend nyata dari
+> repo `Cleonixx/dashboard-fermentasikopi` (React 19 + Vite 8 + Tailwind 4 + recharts 3,
+> tampilan dark "instrument console" dengan aksen copper). Tampilan dan beberapa komponen UI
+> layak dipertahankan, tetapi **lapisan data dan beberapa panel tidak cocok dengan backend** dan
+> harus dirombak:
+>
+> | Aspek | Frontend existing | Backend kita |
+> |---|---|---|
+> | Endpoint | `/api/devices/{id}/telemetry` + `/latest` | `/api/overview`, `/api/readings?from&to&interval` |
+> | Payload | `{dev_id, ts, tmp, ph, etoh}` | `{recorded_at, sensors{5 field}, raw, valve, health}` |
+> | Metrik | 3 (suhu, pH, etanol) | 5 (+ suhu udara, RH) |
+> | Etanol | `ppm` | `mg/L` (estimasi) |
+> | `state` | Siklus 5 menit IDLE/EXHAUST/STABILIZING/ACQUIRING | `valve.state` + `valve.mode` |
+> | Interval | 300 s | 10 s |
+> | Kontrol katup | tidak ada | ada (M3.3) |
+> | Panel pengaturan | read-only | form tulis (M3.2/M3.5) |
+>
+> Yang dihapus: `src/services/*` (termasuk `mqttTelemetrySource` — kredensial broker di bundle),
+> `utils/cycle.ts`, `StateMachinePanel.tsx`. Keputusan lengkap di `CONVENTIONS.md` §10.
+>
+> **Blocker backend yang ditemukan:** `mqtt.service.ts` belum subscribe `config/ack` maupun
+> `command/ack`, dan `parseTopic()` menolak topik 3 level. Tanpa perbaikan ini `PUT /api/config`
+> akan selamanya `pending`. Wajib dikerjakan di M3.2 sebelum endpoint config.
+
 ### M3.1 WebSocket
 - [ ] Gateway `/ws`
 - [ ] Broadcast `reading.created`
@@ -736,7 +767,8 @@ Aturan:
 **AC:** event sampai ke klien < 1 detik setelah ingest.
 
 ### M3.2 Config sync
-- [ ] `PUT /api/config` + validasi
+- [ ] Subscribe `+/config/ack` & `+/command/ack` + `parseTopic` dukung topik 3 level (**blocker**)
+- [ ] `PUT /api/config` + validasi (cermin aturan firmware)
 - [ ] Naikkan `config_version`, set `config_status=pending`
 - [ ] Publish retained ke `config`
 - [ ] Terima `config/ack` → `applied`/`rejected` + alasan
@@ -765,6 +797,15 @@ Aturan:
 - [ ] Badge buffer pending & config status
 - [ ] Fallback polling 10 s saat WS putus
 
+> **Catatan pengerjaan:** ini **perombakan** frontend existing, bukan penulisan dari nol.
+> Pertahankan `index.css` (token warna), `ui/Led`, `ui/Icon`, `Skeletons`, `ConnectionBadge`,
+> dan kerangka visual `TelemetryChart`/`DataTable`. Ganti lapisan data (services → `lib/api.ts`
+> + `lib/realtime.ts`), ganti `StateMachinePanel` → `ValvePanel`, ganti `SettingsPanel` read-only
+> → `SettingsDrawer` fungsional, tambah `SensorCards`, perluas `ParameterStrip` ke 5 metrik.
+> Hapus tombol CSV di `DataTable` (ekspor di luar cakupan, PRD §3.2). Footer "10 S", bukan "300 S".
+> Base URL frontend relatif (`/api`, `/ws`) di produksi lewat `nginx.conf`, dan lewat dev proxy di
+> `vite.config.ts` — sehingga CORS tidak dipakai saat normal.
+
 **AC:** semua elemen PRD §7.2/§7.3 tampil dan berfungsi dengan data seed.
 
 ### M3.5 Kalibrasi dari dashboard
@@ -784,10 +825,16 @@ Aturan:
 
 ### M4.1 Integrasi
 - [ ] ESP32 nyata → broker → backend → dashboard
+- [ ] Firmware TLS: `WiFiClientSecure` + CA root, `MQTT_HOST=mqtt.iqbalaja.my.id`, `MQTT_PORT=8883`
+- [ ] Ukur ulang gap loop < 20 ms setelah TLS (handshake berjalan di task jaringan)
 - [ ] Hapus mock/seed dari jalur produksi
 - [ ] Data seed tetap tersedia sebagai fallback demo
 
 **AC:** data alat nyata muncul ≤ 2 detik setelah publish.
+
+> **Catatan TLS:** heap terukur 166 KB bebas, handshake TLS butuh ~35–45 KB sehingga aman.
+> `MQTT_DEVICE_PASSWORD` di `.env` VPS **wajib sama** dengan `config.h` alat — ini penyebab
+> kegagalan connect paling sering. Naikkan `FIRMWARE_VERSION` ke `1.2.0` saat mengubah ini.
 
 ### M4.2 Pengujian
 - [ ] Unit: konversi pH/MQ-3, state machine katup, validasi config, dedupe, downsampling
@@ -800,13 +847,27 @@ Aturan:
 **AC:** seluruh kriteria PRD §15 lulus atau tercatat sebagai known issue.
 
 ### M4.3 Deployment
+- [ ] Amankan akses VPS: ganti password root + pasang SSH key (password lama sudah terekspos)
+- [ ] `ufw` aktif: izinkan 22/80/443/8883 saja
+- [ ] Install Docker Engine + Compose plugin (belum ada di VPS)
+- [ ] `.env` produksi: password acak, `CORS_ORIGIN=https://iqbalaja.my.id`
+- [ ] Sertifikat TLS: `iqbalaja.my.id`, `www`, `mqtt.iqbalaja.my.id`
+- [ ] Mosquitto listener 8883 TLS; 1883 **hanya** internal Docker (tanpa `ports:`)
 - [ ] `docker compose --profile app up -d --build`
-- [ ] Reverse proxy + HTTPS (bila domain tersedia)
+- [ ] Reverse proxy + HTTPS (Caddy)
 - [ ] Basic Auth (bila demo publik)
 - [ ] Backup `pg_dump` harian
 - [ ] Restart policy + log rotation
 
 **AC:** sistem jalan setelah reboot VPS tanpa intervensi manual.
+
+> **Kondisi awal VPS (28 Nov 2026):** Ubuntu 24.04.3, 5,8 GB RAM, 50 GB bebas, Node 22.23.4
+> sudah ada; **Docker/Podman, Nginx, Caddy, certbot belum ada**; `ufw` inactive; hanya port 22
+> terbuka. DNS `@`, `www`, `mqtt` sudah mengarah ke `104.234.177.60`.
+>
+> **Jangan jalankan `seed:demo` di produksi.** Data sintetis akan bercampur dengan data alat —
+> masalah ini sudah terjadi di M2.5 dan 8.640 baris seed harus dihapus manual. Seed hanya untuk
+> cadangan demo, dijalankan sadar lalu dibersihkan.
 
 ### M4.4 Dokumentasi & demo
 - [ ] OpenAPI final di `/api/docs`

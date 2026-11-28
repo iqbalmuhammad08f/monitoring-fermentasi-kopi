@@ -12,7 +12,7 @@ Semua perintah dijalankan dari **root repo**, kecuali disebutkan lain.
 |---|---|---|---|
 | Git | 2.40+ | `git --version` | Wajib |
 | Node.js | 22 atau 24 LTS | `node --version` | Mesin ini: 24.22.3 |
-| npm | 10+ | `npm --version` | Mesin ini: 11.19.1. Pakai npm workspaces, bukan pnpm/yarn |
+| npm | 10+ | `npm --version` | Mesin ini: 11.19.1. Tiap app (`apps/api`, `apps/web`) punya `package.json` sendiri — **bukan** npm workspaces |
 | Docker Engine + Compose v2 | 24+ | `docker compose version` | Atau Podman + podman-compose |
 | Podman + podman-compose | 4+ / 1.6+ | `podman --version && podman-compose --version` | Mesin ini: Podman 6.2.0 + podman-compose 1.6.0 |
 | Arduino CLI | 1.6+ | `arduino-cli version` | Mesin ini: 1.6.0 |
@@ -76,8 +76,8 @@ cd monitoring-kopi
 Struktur yang relevan:
 
 ```text
-apps/api/                 # backend NestJS (M2)
-apps/web/                 # dashboard (M3–M4)
+apps/api/                 # backend NestJS (M2, M3 berjalan)
+apps/web/                 # dashboard React + Vite (M3–M4)
 firmware/monitoring-kopi/ # sketch + sketch.yaml + config.h.example
 docs/                     # dokumentasi
 infra/mosquitto/          # konfigurasi broker development
@@ -568,15 +568,60 @@ Semua waktu ISO-8601 UTC. Konversi ke `Asia/Jakarta` hanya di frontend.
 
 ---
 
-## 7. Frontend (M3–M4 — belum tersedia)
+## 7. Frontend (M3 — sedang dikerjakan)
+
+`apps/web` berisi dashboard React 19 + Vite 8 + Tailwind 4. Frontend **berdiri sendiri**
+(bukan npm workspaces): install dan jalankan dari direktorinya.
 
 ```bash
 cd apps/web
+cp .env.example .env.local   # opsional; default sudah memakai proxy dev
 npm install
-npm run dev
+npm run dev                  # http://localhost:5173
 ```
 
-Frontend membaca `VITE_API_BASE_URL` dan `VITE_WS_URL` dari `.env` root atau `apps/web/.env.local`.
+### 7.1 Cara frontend mengambil data
+
+Frontend **tidak** terhubung ke broker MQTT. Semua data lewat backend:
+
+| Kebutuhan | Jalur |
+|---|---|
+| Data terbaru + status alat | `GET /api/overview` |
+| Histori grafik | `GET /api/readings?from&to&interval` |
+| Live push | WebSocket `/ws` (`reading.created`, `device.status`, `valve.changed`, `config.updated`, `command.updated`) |
+| Kontrol katup | `POST /api/valve` |
+| Simpan pengaturan | `PUT /api/config` |
+
+Fallback: bila WebSocket gagal reconnect 3×, frontend polling `/api/overview` tiap 10 detik
+(PRD §12.6).
+
+> **Kenapa tidak MQTT langsung dari browser?** Kredensial broker akan ikut ke bundle JS dan
+> bisa dibaca siapa pun lewat DevTools. Keputusan dan alasannya ada di
+> [`docs/CONVENTIONS.md`](CONVENTIONS.md) §10.
+
+### 7.2 Dev proxy (tanpa CORS)
+
+`vite.config.ts` mem-proxy `/api` dan `/ws` ke `http://localhost:3000`, sehingga base URL
+frontend cukup relatif (`/api`, `/ws`). Backend tetap berjalan di port 3000.
+
+```ts
+// ringkasan vite.config.ts
+server: {
+  proxy: {
+    '/api': { target: 'http://localhost:3000', changeOrigin: true },
+    '/ws':  { target: 'ws://localhost:3000', ws: true },
+  },
+}
+```
+
+### 7.3 Produksi
+
+Build statis (`npm run build` → `dist/`) disajikan Nginx di container `web`. `nginx.conf`
+mem-proxy `/api` dan `/ws` ke service `api:3000`, sehingga dashboard dan API berada di satu
+origin (`https://iqbalaja.my.id`) dan CORS tidak diperlukan.
+
+> `CORS_ORIGIN` di `.env` tetap diisi untuk berjaga-jaga bila frontend dijalankan dari origin
+> lain (mis. `vite dev` di port 5173 saat backend di VPS).
 
 ---
 
@@ -618,6 +663,8 @@ Saat mematikan: hentikan backend/frontend (`Ctrl+C`), lalu `docker compose down`
 | Build backend | `cd apps/api && npm run build` (**hentikan `start:dev` dulu**) |
 | Verifikasi ingest | `python3 tools/verify-m2-ingest.py` |
 | Verifikasi ACL broker | `python3 tools/verify-m2-broker.py` |
+| Frontend dev | `cd apps/web && npm run dev` (proxy `/api`, `/ws` → `:3000`) |
+| Frontend build | `cd apps/web && npm run build` |
 
 ---
 
