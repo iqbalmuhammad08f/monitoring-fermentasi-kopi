@@ -12,12 +12,21 @@
 #  putus. Broker 8883 dan dashboard berbagi satu sertifikat supaya hanya ada
 #  satu tanggal kedaluwarsa dan satu langkah pembaruan.
 #
-#  CERT_NAME != DOMAIN. Lineage certbot SENGAJA tetap `iqbalaja.my.id`:
-#  - `renew_hook` sudah terdaftar di
-#    /etc/letsencrypt/renewal/iqbalaja.my.id.conf dan menunjuk skrip ini;
-#  - mengganti nama lineage berarti hook lama menunjuk direktori yang tidak ada
-#    dan pembaruan otomatis berhenti tanpa error yang terlihat.
-#  DOMAIN hanya menentukan SAN dan direktori `live/` yang dibaca.
+#  CERT_NAME != DOMAIN. Lineage certbot SENGAJA tetap `iqbalaja.my.id`
+#  (riwayat cert-nya sudah ada di sana sejak deploy pertama). DOMAIN hanya
+#  menentukan SAN dan direktori `live/` yang dibaca.
+#
+#  PENTING — kenapa penyalinan cert TIDAK memakai `renew_hook`:
+#  `certbot certonly` MENGHAPUS isi/nilai `renew_hook` dari file renewal.
+#  Terbukti 29 Nov 2026: setelah menerbitkan ulang dengan SAN baru,
+#  /etc/letsencrypt/renewal/iqbalaja.my.id.conf kehilangan baris renew_hook
+#  tanpa peringatan. Bila dibiarkan, certbot.timer akan memperbarui cert di
+#  /etc/letsencrypt tetapi Mosquitto tetap memakai salinan LAMA sampai
+#  kedaluwarsa — alat berhenti bisa connect, dan tidak ada error di server.
+#
+#  Solusinya `deploy-hook` di /etc/letsencrypt/renewal-hooks/deploy/, yang
+#  dijalankan certbot setelah SETIAP pembaruan sukses dan tidak ikut terhapus
+#  oleh certonly. scripts/install-cert-hook.sh memasangnya.
 #
 #  Webroot dipakai, BUKAN --standalone: Caddy memegang port 80. Caddyfile
 #  menyajikan `/.well-known/acme-challenge/` untuk KEDUA hostname dari

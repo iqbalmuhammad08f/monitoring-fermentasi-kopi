@@ -1078,8 +1078,8 @@ Aturan:
 - [x] Amankan akses VPS: **SSH key ed25519 baru** terpasang (`~/.ssh/kopi_vps_ed25519`, alias `kopi-vps`); password root **TIDAK** diubah atas permintaan pemilik
 - [x] `ufw` aktif: izinkan 22/80/443/8883 saja
 - [x] Install Docker Engine + Compose plugin (belum ada di VPS)
-- [x] `.env` produksi: password acak, `CORS_ORIGIN=https://iqbalaja.my.id`
-- [x] Sertifikat TLS: `iqbalaja.my.id`, `www`, `mqtt.iqbalaja.my.id`
+- [x] `.env` produksi: password acak, `CORS_ORIGIN=https://fermenter-kopi.iqbalaja.my.id`
+- [x] Sertifikat TLS: `fermenter-kopi.iqbalaja.my.id`, `mqtt.iqbalaja.my.id`
 - [x] Mosquitto listener 8883 TLS; 1883 **hanya** internal Docker (tanpa `ports:`)
 - [x] `docker compose --profile app up -d --build`
 - [x] Reverse proxy + HTTPS (Caddy)
@@ -1106,6 +1106,34 @@ Aturan:
 > | TLS broker dari luar (CA publik) | `Verify return code: 0 (ok)`, TLS 1.3 |
 > | `https://iqbalaja.my.id` | **401** tanpa kredensial, **200** dengan Basic Auth |
 > | `https://www.iqbalaja.my.id` | **301** → apex |
+
+> **Pindah domain 29 Nov 2026.** Dashboard sekarang di
+> **`https://fermenter-kopi.iqbalaja.my.id`**; `iqbalaja.my.id` dan `www`
+> sengaja tidak dilayani lagi (DNS menunjuk parking hosting), sesuai keputusan
+> pemilik. Broker tetap `mqtt.iqbalaja.my.id` sehingga firmware tidak berubah.
+>
+> | Bukti | Hasil |
+> |---|---|
+> | DNS `fermenter-kopi` | `104.234.177.60` di 4 NS otoritatif + 1.1.1.1 |
+> | Dashboard tanpa auth | **401** |
+> | Dashboard + Basic Auth | **200**, `/api/health` = `ok`/`up`/`connected` |
+> | Cert dashboard (Caddy) | CN `fermenter-kopi.iqbalaja.my.id`, s.d. 26 Feb 2027 |
+> | Cert Mosquitto (certbot) | SAN `fermenter-kopi.*` + `mqtt.*` |
+> | TLS 8883 dari internet | `Verify return code: 0`, TLS 1.3 |
+> | Alat setelah SIGHUP broker | **tidak terputus**, telemetry terus masuk |
+> | `certbot renew --dry-run` | sukses, `deploy-hook` terdeteksi |
+>
+> **Bug yang ditemukan dan diperbaiki saat pindah domain:**
+> 1. `certbot certonly` **menghapus `renew_hook`** dari file renewal, sehingga
+>    salinan cert Mosquitto tidak akan pernah diperbarui lagi. Diganti
+>    `renewal-hooks/deploy/` yang tidak disentuh `certonly`.
+> 2. `deploy-cert.sh` mencampur `CERT_NAME` dengan `SITE_DOMAIN`; setelah nama
+>    domain berubah, skrip akan mencari `/etc/letsencrypt/live/fermenter-kopi…`
+>    yang tidak ada. Keduanya kini dipisah.
+> 3. `certbot renew` punya random sleep 182–303 s; cron harian bisa menumpuk.
+>    Ditambah `--no-random-sleep-on-renew`.
+> 4. Hook pertama yang saya tulis gagal (`COMPOSE_DIR` kosong) karena ekspansi
+>    argumen terjadi sebelum prefix assignment. Diperbaiki + diuji langsung.
 > | `/api/health` via HTTPS | `status:"ok"`, `database:"up"`, `mqtt.state:"connected"` |
 > | Telemetry via TLS 8883 → DB → REST | 25 record, latensi ≈1 s, tampil di dashboard |
 > | `config` retained → `config/ack` | v2 & v3 `applied` di DB lewat TLS |

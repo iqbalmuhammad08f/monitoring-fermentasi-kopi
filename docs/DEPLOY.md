@@ -71,6 +71,7 @@ Kenapa begini:
 | `infra/caddy/Caddyfile` | HTTPS, Basic Auth, ACME webroot untuk dashboard & `mqtt.*` |
 | `scripts/backup-db.sh` | `pg_dump` + gzip + rotasi 7 hari |
 | `scripts/deploy-cert.sh` | terbitkan/perbarui cert, salin ke `certs/`, SIGHUP broker |
+| `scripts/install-cert-hook.sh` | pasang `deploy-hook` certbot (lihat §7) |
 | `scripts/install-cron.sh` | pasang dua cron (backup, cert) secara idempoten |
 
 Perintah panjangnya selalu sama:
@@ -148,8 +149,9 @@ cp .env.example .env && chmod 600 .env
 docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile app up -d
 ./scripts/deploy-cert.sh
 
-# 5. Cron
+# 5. Cron + deploy-hook sertifikat
 ./scripts/install-cron.sh
+./scripts/install-cert-hook.sh
 ```
 
 Urutan 4 penting: `deploy-cert.sh` memakai **webroot** `/srv/acme` yang
@@ -215,13 +217,21 @@ menghapusnya.
 
 Satu sertifikat mencakup `fermenter-kopi.iqbalaja.my.id` dan
 `mqtt.iqbalaja.my.id` (SAN). Lineage certbot tetap bernama `iqbalaja.my.id`
-karena `renew_hook` sudah terdaftar di sana — `CERT_NAME` sengaja dipisah dari
+karena riwayat cert-nya ada di sana — `CERT_NAME` sengaja dipisah dari
 `SITE_DOMAIN` di `scripts/deploy-cert.sh`.
 
 - `certbot.timer` (systemd) memeriksa dua kali sehari.
-- `renew_hook` di `/etc/letsencrypt/renewal/iqbalaja.my.id.conf` menjalankan
-  `scripts/deploy-cert.sh --skip-certbot` → menyalin cert ke `certs/` dan
-  mengirim `SIGHUP` ke Mosquitto (klien tidak terputus).
+- **`deploy-hook`** di `/etc/letsencrypt/renewal-hooks/deploy/kopi-mosquitto.sh`
+  menjalankan `scripts/deploy-cert.sh --skip-certbot` → menyalin cert ke
+  `certs/` dan mengirim `SIGHUP` ke Mosquitto (klien tidak terputus).
+  Dipasang oleh `scripts/install-cert-hook.sh`.
+
+  > **Jangan memakai `renew_hook` di file renewal.** `certbot certonly` (yang
+  > dipakai untuk menerbitkan ulang saat SAN berubah) **menghapus** baris itu
+  > tanpa peringatan. Terbukti 29 Nov 2026: setelah pindah domain, hook hilang
+  > dan cert Mosquitto tidak akan pernah diperbarui lagi — alat baru gagal
+  > connect ±90 hari kemudian, tanpa error di server. `renewal-hooks/deploy/`
+  > tidak disentuh `certonly`, jadi lokasi itu yang benar.
 - Caddy memakai penyimpanannya sendiri (`caddy_data`) dan memperbarui otomatis;
   tidak perlu tindakan.
 
