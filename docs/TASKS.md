@@ -482,13 +482,33 @@ Aturan:
 > bila DB mati status body menjadi `degraded` (belum diuji di M2.1, diuji di M2.2).
 
 ### M2.2 Schema
-- [ ] Tabel `devices` sesuai PRD §11.2
-- [ ] Tabel `readings` + index `(device_id, recorded_at desc)` + unique `(device_id, msg_id)`
-- [ ] Migrasi awal
-- [ ] Seed: 1 device + config default + 24 jam reading sintetis
-- [ ] Script `npm run seed:demo` dan `npm run seed:reset`
+- [x] Tabel `devices` sesuai PRD §11.2
+- [x] Tabel `readings` + index `(device_id, recorded_at desc)` + unique `(device_id, msg_id)`
+- [x] Migrasi awal
+- [x] Seed: 1 device + config default + 24 jam reading sintetis
+- [x] Script `npm run seed:demo` dan `npm run seed:reset`
 
 **AC:** `npx prisma migrate dev` bersih dari nol; seed selesai < 30 detik.
+
+> **Lulus 28 Nov 2026 14:38 WIB.**
+>
+> | Uji | Hasil |
+> |---|---|
+> | `DROP SCHEMA public` → `npx prisma migrate dev` | bersih, `20261128073719_init` diterapkan, **2,1 s** |
+> | `\dt` | `devices`, `readings`, `_prisma_migrations` |
+> | Index | `readings_device_id_recorded_at_idx` (`device_id, recorded_at DESC`), `readings_device_id_msg_id_key` UNIQUE, `devices_device_id_key` UNIQUE |
+> | `npm run seed:demo` (kosong) | **8640** reading (24 jam @10 s) dalam **4,6 s** (AC < 30 s) |
+> | `npm run seed:clean` (setelah ada data) | tidak menambah apa pun, keluar 0,25 s |
+> | `npm run seed:reset` | 8640 dihapus + 8640 dimasukkan, **4,6 s** |
+> | Isi data | 60 record `buffered=true` (outage 10 menit), 72 `suhu_udara_c` null, 36 `ph` null (sengaja, uji gap grafik) |
+> | Duplikat | `count(*) = count(distinct (device_id,msg_id)) = 8640` |
+>
+> Nominal seed: kurva suhu/pH/alkohol sintetis dengan 5 jendela katup terbuka.
+> Status katup di seed adalah fixture jadwal manual, bukan hasil state machine.
+> Tabel `readings` menambah kolom `seq` (bigint, nullable) dan `devices` memakai
+> enum `device_status` / `config_status` di DB; keduanya di luar daftar minimum
+> PRD §11.2 tetapi dibutuhkan (`seq` untuk rekonsiliasi celah nomor, enum agar
+> nilai status tidak bisa diisi string bebas). Dicatat di CONVENTIONS §10.
 
 ### M2.3 Ingest MQTT
 - [ ] Subscribe `kopi/v1/+/telemetry`, `event`, `status`

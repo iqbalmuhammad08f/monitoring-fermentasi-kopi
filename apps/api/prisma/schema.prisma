@@ -1,9 +1,79 @@
-// Datasource & generator Prisma.
-// URL koneksi ada di prisma.config.ts (Prisma 7). Model ditambahkan di M2.2.
+// Schema database monitoring fermentasi kopi (PRD §11.2).
+// URL koneksi ada di prisma.config.ts (Prisma 7).
+
 datasource db {
   provider = "postgresql"
 }
 
 generator client {
   provider = "prisma-client-js"
+}
+
+enum DeviceStatus {
+  online
+  offline
+
+  @@map("device_status")
+}
+
+enum ConfigStatus {
+  pending
+  applied
+  rejected
+
+  @@map("config_status")
+}
+
+/// Satu alat terdaftar. `device_id` adalah identitas dari firmware
+/// (mis. `fermenter-01`) dan dipakai sebagai natural key oleh readings.
+model Device {
+  id               String       @id @default(uuid()) @db.Uuid
+  deviceId         String       @unique @map("device_id")
+  name             String
+  location         String
+  firmwareVersion  String?      @map("firmware_version")
+  status           DeviceStatus @default(offline)
+  lastSeenAt       DateTime?    @map("last_seen_at") @db.Timestamptz(3)
+  config           Json         @default("{}") @db.JsonB
+  configVersion    Int          @default(1) @map("config_version")
+  configStatus     ConfigStatus @default(pending) @map("config_status")
+  configUpdatedAt  DateTime?    @map("config_updated_at") @db.Timestamptz(3)
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  readings         Reading[]
+
+  @@map("devices")
+}
+
+/// Satu record telemetry 10 detik. `msg_id` unik per device adalah kunci
+/// dedupe karena firmware publish QoS 0 (duplikat mungkin terjadi).
+model Reading {
+  id             BigInt    @id @default(autoincrement())
+  deviceId       String    @map("device_id")
+  msgId          String    @map("msg_id")
+  seq            BigInt?
+  recordedAt     DateTime  @map("recorded_at") @db.Timestamptz(3)
+  receivedAt     DateTime  @default(now()) @map("received_at") @db.Timestamptz(3)
+  buffered       Boolean   @default(false)
+  timeSynced     Boolean   @default(true) @map("time_synced")
+  suhuMustC      Float?    @map("suhu_must_c")
+  suhuUdaraC     Float?    @map("suhu_udara_c")
+  kelembabanPct  Float?    @map("kelembaban_pct")
+  ph             Float?
+  ethanolMgL     Float?    @map("ethanol_mg_l")
+  phV            Float?    @map("ph_v")
+  mq3V           Float?    @map("mq3_v")
+  auxV0          Float?    @map("aux_v0")
+  auxV1          Float?    @map("aux_v1")
+  valveState     String?   @map("valve_state")
+  valveMode      String?   @map("valve_mode")
+  rssi           Int?
+  uptimeS        Int?      @map("uptime_s")
+  freeHeap       Int?      @map("free_heap")
+  bufferPending  Int?      @map("buffer_pending")
+
+  device Device @relation(fields: [deviceId], references: [deviceId], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([deviceId, msgId], name: "readings_device_id_msg_id_key")
+  @@index([deviceId, recordedAt(sort: Desc)])
+  @@map("readings")
 }
