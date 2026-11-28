@@ -1,0 +1,9 @@
+// Datasource & generator Prisma.
+// URL koneksi ada di prisma.config.ts (Prisma 7). Model ditambahkan di M2.2.
+datasource db {
+  provider = "postgresql"
+}
+
+generator client {
+  provider = "prisma-client-js"
+}

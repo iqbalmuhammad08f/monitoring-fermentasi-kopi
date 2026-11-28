@@ -455,13 +455,31 @@ Aturan:
 **Dependency:** M1.3 (format telemetry final).
 
 ### M2.1 Scaffold
-- [ ] `apps/api` NestJS + TypeScript strict
-- [ ] Prisma init + koneksi PostgreSQL
-- [ ] Struktur modul: `device`, `readings`, `config`, `mqtt`
-- [ ] `Dockerfile` multi-stage
-- [ ] Healthcheck `GET /api/health`
+- [x] `apps/api` NestJS + TypeScript strict
+- [x] Prisma init + koneksi PostgreSQL
+- [x] Struktur modul: `device`, `readings`, `config`, `mqtt`
+- [x] `Dockerfile` multi-stage
+- [x] Healthcheck `GET /api/health`
 
 **AC:** `npm run start:dev` jalan; `/api/health` mengembalikan 200.
+
+> **Lulus 28 Nov 2026 14:36 WIB.**
+>
+> | Uji | Hasil |
+> |---|---|
+> | `npm run build` (nest build) | bersih, 0 error |
+> | `npm run typecheck` (`tsc --noEmit`) | bersih, 0 error/warning |
+> | `npm run start:dev` | Nest start, `PrismaService` → "Terhubung ke PostgreSQL", listen `:3000` |
+> | `curl localhost:3000/api/health` | **HTTP 200** `{"status":"ok","uptime_s":23,"database":"up","timestamp":"2026-11-28T07:36:18.184Z"}` |
+>
+> Catatan versi: Prisma **7.10.1** (CLI + client sama). Prisma 7 mengharuskan
+> connection URL pindah dari `schema.prisma` ke `prisma.config.ts` dan memakai
+> driver adapter `@prisma/adapter-pg`; keduanya sudah diterapkan.
+> `@nestjs/schematics` **tidak** dipasang sebagai devDependency karena
+> memaksa peer `typescript@^6`, sementara proyek dipin ke TypeScript 5.9.3;
+> CLI tetap menarik schematics secara internal saat build.
+> `/api/health` melaporkan `database` dan mengembalikan 200 selama API hidup;
+> bila DB mati status body menjadi `degraded` (belum diuji di M2.1, diuji di M2.2).
 
 ### M2.2 Schema
 - [ ] Tabel `devices` sesuai PRD §11.2
