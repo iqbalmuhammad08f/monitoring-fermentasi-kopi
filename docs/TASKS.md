@@ -548,13 +548,46 @@ Aturan:
 >   hilang saat restart — tidak ada tabel metrik (PRD §11.2).
 
 ### M2.4 REST
-- [ ] `GET /api/overview`
-- [ ] `GET /api/readings?from&to&interval` + downsampling (1j raw, 6j 1m, 24j 5m)
-- [ ] `GET /api/config`
-- [ ] Format error konsisten
-- [ ] CORS sesuai `CORS_ORIGIN`
+- [x] `GET /api/overview`
+- [x] `GET /api/readings?from&to&interval` + downsampling (1j raw, 6j 1m, 24j 5m)
+- [x] `GET /api/config`
+- [x] Format error konsisten
+- [x] CORS sesuai `CORS_ORIGIN`
 
 **AC:** grafik 24 jam ≤ 1.500 titik, respons < 2 detik.
+
+> **Lulus 28 Nov 2026 14:55 WIB.**
+>
+> | Uji | Hasil |
+> |---|---|
+> | `GET /api/overview` | 200, **12 ms**; device + reading terbaru + config v1; `online=true`, `stale_for_s=27` |
+> | `GET /api/readings?interval=5m` 24 jam | 200, **58 ms**, **288 titik** (≤1500), total 8638 sampel teragregasi, urutan `recorded_at` naik |
+> | `GET /api/readings?interval=1m` 6 jam | 200, 14 ms, 360 titik bucket 60 s |
+> | `GET /api/readings?interval=raw` 1 jam | 200, 23 ms, 358 titik mentah, `downsampled=false` |
+> | `raw` untuk 24 jam | otomatis `coarsened=true`, bucket 58 s, 1481 titik — tidak error |
+> | Rentang > 31 hari | 400 `VALIDATION_ERROR` "Rentang maksimum 31 hari per request" |
+> | `from >= to` | 400 `VALIDATION_ERROR` |
+> | `interval=7m` | 400 dengan `details:[{field:"interval",issue:"must be one of ..."}]` |
+> | `limit=99999` | 400 "must not be greater than 1500" |
+> | Path tidak ada | 404 `{"error":{"code":"NOT_FOUND",...}}` |
+> | CORS `Origin: http://localhost:5173` | `Access-Control-Allow-Origin` dikirim |
+> | CORS `Origin: http://evil.example` | header **tidak** dikirim (0 kemunculan) |
+>
+> **Bug produksi ditemukan & diperbaiki saat uji ini:** `@prisma/adapter-pg`
+> menormalkan kolom `timestamptz` dengan mengganti offset menjadi `+00:00`
+> tanpa menggeser nilainya. Karena container Postgres memakai `TZ=Asia/Jakarta`,
+> semua waktu yang dibaca bergeser **+7 jam**, dan parameter `Date` pada SQL
+> mentah juga ditafsirkan sebagai waktu lokal — filter 15 menit mengembalikan
+> **0 baris** padahal ada 90. Perbaikan: sesi koneksi dipaksa UTC
+> (`options: '-c timezone=UTC'`) di `PrismaService` dan seed. Setelah perbaikan,
+> record `08:00:00Z` ditulis dan dibaca kembali `08:00:00Z`, dan bucket 5 menit
+> cocok persis dengan hitung manual `avg(ph)` di psql (4,66 / 4,66 / 4,65).
+>
+> Bentuk respons reading memakai struktur bersarang yang sama dengan payload
+> telemetry PRD §12.2 (`sensors`, `raw`, `valve`, `health`) agar frontend hanya
+> perlu satu tipe; field agregasi menambahkan `samples`, dan `msg_id` bernilai
+> `null` untuk titik hasil downsampling. Nilai null di dalam bucket tetap null
+> (bukan 0), sehingga grafik menggambar gap.
 
 ### M2.5 Broker security
 - [ ] `password_file` + `acl_file`

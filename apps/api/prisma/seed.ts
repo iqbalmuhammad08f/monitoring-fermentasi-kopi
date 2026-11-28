@@ -13,6 +13,7 @@
  * (lihat CONVENTIONS §5).
  */
 import { PrismaPg } from '@prisma/adapter-pg';
+import { UTC_SESSION_OPTIONS } from '../src/modules/prisma/prisma.service';
 import { PrismaClient, type Prisma } from '@prisma/client';
 import { config as loadEnv } from 'dotenv';
 import { createDefaultConfig } from '../src/common/config/default-config';
@@ -233,7 +234,9 @@ async function main(): Promise<void> {
     throw new Error(`Mode tidak dikenal: ${mode}. Pakai "demo" atau "reset".`);
   }
 
-  const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString() }) });
+  const prisma = new PrismaClient({
+    adapter: new PrismaPg({ connectionString: connectionString(), options: UTC_SESSION_OPTIONS }),
+  });
   const startedAt = Date.now();
 
   try {
