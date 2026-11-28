@@ -652,6 +652,17 @@ Aturan:
 > | Integritas data nyata | 54 record, 54 `msg_id` unik, **tanpa celah `seq`** (16257→16310), 0 duplikat |
 > | Heartbeat & `valve.changed` | masuk dan tercatat di log backend, `last_seen_at` ikut diperbarui |
 >
+> **Uji stabilitas 60 detik setelah semua interaksi** (17:33–17:34 WIB): 6 record
+> baru (tepat 1 per 10 s), 64 record total & 64 `msg_id` unik, **0 celah `seq`**
+> (16257→16320), `invalid_payload=0`, `telemetry_duplicate=20` (hanya dari uji
+> dedupe sengaja), rata-rata lag **1,47 s**.
+>
+> 3 record sempat menunjukkan lag 6,8–11,5 s. Setelah diperiksa, itu terjadi
+> tepat saat config/command diproses dan **tidak ada `seq` yang hilang** —
+> thread jaringan firmware tertahan sebentar oleh handler config/command,
+> bukan kehilangan data. Ini konsisten dengan desain firmware (satu task
+> jaringan) dan tidak memengaruhi AC backend.
+>
 > Catatan: data sintetis seed (8640 baris) **dihapus** setelah alat terbukti
 > mengirim data nyata, supaya grafik tidak mencampur data palsu dengan data
 > alat. Seed tetap bisa dipasang lagi dengan `npm run seed:demo` kapan pun.
