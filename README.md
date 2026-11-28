@@ -2,8 +2,11 @@
 
 Sistem monitoring fermentasi kopi berbasis ESP32. Alat membaca lima besaran (suhu must, suhu udara, kelembaban, pH, dan estimasi alkohol), mengirim data lewat MQTT, lalu menampilkannya di dashboard near real-time. Satu katup gas buang dikendalikan otomatis berdasarkan bacaan MQ-3 dan bisa di-override manual dari dashboard.
 
-> **Status: M2 — backend & database selesai.** Data dari MQTT masuk PostgreSQL
-> dan bisa dibaca lewat REST. Backend NestJS + Prisma 7 (PostgreSQL 16) berjalan
+> **Status: M2 — backend & database selesai, terverifikasi dengan ALAT NYATA.**
+> Alat `fermenter-01` terhubung ke broker ber-autentikasi (`u'fermenter-01'`),
+> telemetry masuk PostgreSQL dengan latensi **≈1 detik**, config & command
+> round-trip ter-ACK (`applied`), dan dedupe terbukti pada `msg_id` asli alat
+> (20 kiriman ulang → 0 baris baru). Backend NestJS + Prisma 7 (PostgreSQL 16) berjalan
 > di `apps/api` dengan ingest `kopi/v1/+/telemetry|event|status`, dedupe
 > `(device_id, msg_id)`, REST `/api/health|overview|readings|config`, dan broker
 > ber-autentikasi (ACL per device). Bukti uji ada di [`docs/TASKS.md`](docs/TASKS.md)

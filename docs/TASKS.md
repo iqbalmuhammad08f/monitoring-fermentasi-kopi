@@ -611,7 +611,7 @@ Aturan:
 - [x] `allow_anonymous false`
 - [x] User device hanya topik miliknya
 - [x] Dokumentasikan cara tambah user
-- [~] Firmware `config.h` diisi kredensial + reflash ESP32 (diblokir: alat tidak terpasang)
+- [x] Firmware `config.h` diisi kredensial + reflash ESP32 (diverifikasi dengan alat nyata)
 
 **AC:** device tidak bisa subscribe topik device lain.
 
@@ -633,14 +633,36 @@ Aturan:
 > | Container API profile `app` | build sukses, `migrate deploy` jalan, ingest `fermenter-01:docker:1` tersimpan |
 > | Backend setelah broker ber-auth | `mqtt.state=connected`, ingest telemetry normal |
 >
-> **Belum dikerjakan (bukan blocker kode):** langkah 4 urutan M2.5 — mengisi
-> `MQTT_USERNAME`/`MQTT_PASSWORD` di `firmware/monitoring-kopi/config.h` lalu
-> reflash. Pada sesi ini **alat tidak terpasang**: `/dev/ttyUSB0` tidak ada,
-> MAC ESP32 tidak ada di tabel ARP, dan tidak ada telemetry/heartbeat masuk.
-> `config.h` lokal **sudah diisi** (gitignored) dengan user `fermenter-01`, jadi
-> begitu alat dicolok cukup compile + upload, tanpa mengedit apa pun. Retained
-> `config` palsu dari uji ACL sudah dihapus agar alat tidak menerima config
-> versi 900 saat reconnect.
+**Diuji ulang dengan ALAT NYATA 28 Nov 2026 17:23–17:33 WIB — langkah 4 lulus.**
+>
+> Alat dicolok pemilik (`/dev/ttyUSB0`, MAC `38:3e:51:d3:78:f8`, IP
+> `192.168.18.66`) dengan firmware yang sudah berisi user `fermenter-01`.
+> Broker menerima: `New client connected ... as fermenter-01-513e38 (u'fermenter-01')`
+> — bukti kredensial firmware benar dan diterima.
+>
+> | Uji | Hasil |
+> |---|---|
+> | Telemetry alat → broker → DB → REST | jalan; latensi `received_at − recorded_at` **0,86–1,07 s** |
+> | `GET /api/overview` | `online=true`, `stale_for_s` 1–10 s sepanjang sesi |
+> | `config` round-trip v37 (parsial ambang katup) | `config/ack` **applied** |
+> | `config` v38/v39 (param valve penuh + mode auto) | `config/ack` **applied**, `health.config_version` naik ke 38/39 |
+> | `command valve_open` durasi 15 s | `command/ack` **applied**, `valve_state:"open"`, event `manual_open`; tertutup tepat 15 s dengan `manual_timeout` |
+> | `command valve_auto` | `command/ack` **applied**, `valve_state:"closed"`, mode kembali `auto` |
+> | Dedupe dengan `msg_id` asli alat, dikirim ulang 20× | **0 baris baru**, `telemetry_duplicate=20` |
+> | Integritas data nyata | 54 record, 54 `msg_id` unik, **tanpa celah `seq`** (16257→16310), 0 duplikat |
+> | Heartbeat & `valve.changed` | masuk dan tercatat di log backend, `last_seen_at` ikut diperbarui |
+>
+> Catatan: data sintetis seed (8640 baris) **dihapus** setelah alat terbukti
+> mengirim data nyata, supaya grafik tidak mencampur data palsu dengan data
+> alat. Seed tetap bisa dipasang lagi dengan `npm run seed:demo` kapan pun.
+>
+> **Temuan sensor (bukan bug backend):** `mq3_v` **0,297 V tepat setelah boot**
+> lalu turun monoton ke **0,08 V** dalam ~7 menit (rata-rata sesi 0,1375 V,
+> stdev 0,063). Ini pola warm-up/drift MQ-3 setelah daya dimatikan, bukan
+> kesalahan ingest — nilai disimpan apa adanya sesuai aturan. Baseline M1
+> tercatat 0,259 V stabil, jadi sensor ini butuh waktu burn-in ulang sebelum
+> angkanya bisa dibandingkan. `ph` 5,36–5,46 (masih dari kalibrasi contoh PRD,
+> bukan hasil buffer asli).
 >
 > Catatan implementasi:
 > - Entrypoint broker membuat `passwd` dari `.env` **hanya bila file belum

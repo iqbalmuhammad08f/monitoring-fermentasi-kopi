@@ -495,6 +495,43 @@ python3 tools/verify-m2-ingest.py    # dedupe 100 pesan, invalid payload, null, 
 python3 tools/verify-m2-broker.py    # ACL: device tidak bisa akses topik device lain
 ```
 
+Verifikasi dengan alat nyata (tanpa frontend):
+
+```bash
+set -a && . ./.env && set +a
+
+# 1. Alat harus muncul sebagai user device di log broker
+podman logs --since 2m kopi-mosquitto | grep "u'fermenter-01'"
+
+# 2. Data nyata masuk (msg_id seed selalu berakhiran ':seed:NNNNNN')
+docker compose exec postgres psql -U kopi -d kopi -c \
+  "select seq, recorded_at, received_at - recorded_at as lag, ph, ethanol_mg_l, buffered \
+   from readings where msg_id not like '%:seed:%' order by recorded_at desc limit 5;"
+
+# 3. Badge online
+curl -s localhost:3000/api/overview | jq '.device | {status, online, stale_for_s}'
+
+# 4. Config round-trip (harus dibalas config/ack "applied")
+podman exec kopi-mosquitto mosquitto_pub -h 127.0.0.1 \
+  -u "$MQTT_USERNAME" -P "$MQTT_PASSWORD" \
+  -t 'kopi/v1/fermenter-01/config' -q 1 -r \
+  -m '{"schema":1,"version":40,"valve":{"open_threshold":1.0,"close_threshold":0.6}}'
+podman exec kopi-mosquitto mosquitto_sub -h 127.0.0.1 \
+  -u "$MQTT_USERNAME" -P "$MQTT_PASSWORD" \
+  -t 'kopi/v1/fermenter-01/config/ack' -C 1
+
+# 5. Command manual (harus ACK applied, lalu tutup otomatis sesuai duration_s)
+podman exec kopi-mosquitto mosquitto_pub -h 127.0.0.1 \
+  -u "$MQTT_USERNAME" -P "$MQTT_PASSWORD" \
+  -t 'kopi/v1/fermenter-01/command' -q 1 \
+  -m "{\"schema\":1,\"command_id\":\"$(uuidgen)\",\"type\":\"valve_open\",\"issued_at\":\"$(date -u +%FT%TZ)\",\"expires_at\":\"$(date -u -d '+60 seconds' +%FT%TZ)\",\"params\":{\"duration_s\":15}}"
+```
+
+> Data seed dan data alat nyata bisa dibedakan dari `msg_id`: seed memakai
+> prefix `fermenter-01:seed:`. Hapus data seed dengan
+> `delete from readings where msg_id like '%:seed:%';` bila ingin grafik hanya
+> berisi data alat.
+
 ### 6.5 Format error & waktu
 
 Semua error berbentuk:
