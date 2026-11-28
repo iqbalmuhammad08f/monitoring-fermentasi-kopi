@@ -876,14 +876,14 @@ Aturan:
 > serial → 8/8 OK. Untuk uji end-to-end, jangan buka serial monitor bersamaan.
 
 ### M3.4 Dashboard
-- [ ] Header + badge online/offline + "data terakhir X detik"
-- [ ] 5 kartu sensor; `null` tampil `--` + warning
-- [ ] Sorotan kartu untuk nilai di luar ambang (bukan alarm)
-- [ ] Grafik 1j/6j/24j; gap untuk `null`
-- [ ] Panel katup: mode, posisi, tombol Buka/Tutup/AUTO + konfirmasi
-- [ ] Drawer pengaturan: kalibrasi pH, R0 MQ-3, ambang, parameter katup
-- [ ] Badge buffer pending & config status
-- [ ] Fallback polling 10 s saat WS putus
+- [x] Header + badge online/offline + "data terakhir X detik"
+- [x] 5 kartu sensor; `null` tampil `--` + warning
+- [x] Sorotan kartu untuk nilai di luar ambang (bukan alarm)
+- [x] Grafik 1j/6j/24j; gap untuk `null`
+- [x] Panel katup: mode, posisi, tombol Buka/Tutup/AUTO + konfirmasi
+- [x] Drawer pengaturan: kalibrasi pH, R0 MQ-3, ambang, parameter katup
+- [x] Badge buffer pending & config status
+- [x] Fallback polling 10 s saat WS putus
 
 > **Catatan pengerjaan:** ini **perombakan** frontend existing, bukan penulisan dari nol.
 > Pertahankan `index.css` (token warna), `ui/Led`, `ui/Icon`, `Skeletons`, `ConnectionBadge`,
@@ -896,12 +896,68 @@ Aturan:
 
 **AC:** semua elemen PRD §7.2/§7.3 tampil dan berfungsi dengan data seed.
 
+> **Lulus 28 Nov 2026 dengan DATA ALAT NYATA** (bukan seed). Diverifikasi lewat
+> Chrome DevTools Protocol pada build produksi + dev server, tanpa mock.
+>
+> | Elemen PRD | Hasil |
+> |---|---|
+> | Header | nama alat + lokasi, badge ONLINE/OFFLINE (stale ≤30 s), "data terakhir X detik" yang berdetak tiap detik, chip `BUFFER n`, `CONFIG PENDING/DITOLAK` |
+> | 5 kartu sensor | suhu must, suhu udara, RH, pH, alkohol (label **estimasi**, mg/L) — terverifikasi 5/5 |
+> | `null` | kartu menampilkan `--` + "sensor tidak terbaca" + LED kuning (bukan 0) |
+> | Sorotan ambang | memakai `config.thresholds` dari backend; ubah ambang di drawer → sorotan ikut berubah |
+> | Grafik | 5 baris small-multiples, sumbu-X bersama, `connectNulls={false}`; 1J/6J/24J → raw/1m/5m; badge `RESOLUSI DITURUNKAN` bila `coarsened` |
+> | Panel katup | mode AUTO/MANUAL, posisi OPEN/CLOSED, ambang buka/tutup, alasan transisi terakhir dari event `valve.changed` |
+> | Konfirmasi katup | dialog "Buka katup sekarang?" sebelum kirim |
+> | Drawer | kalibrasi pH 2 titik + `ph_v` live + pH hitung, MQ-3 (R0/RL/Vcc + `mq3_v` live), 9 ambang, 7 parameter katup + purge |
+> | Riwayat | tabel 5 kolom sensor + katup + buffered, **tanpa tombol CSV** (PRD §3.2) |
+> | Footer | "1 SAMPEL / 10 S" (bukan 300 S) |
+> | Fallback polling | WS diblokir → badge `POLL 10S`, data tetap segar, grafik tetap tampil |
+> | Alat offline | tombol katup disabled + tooltip "Alat offline — perintah katup tidak dapat dikirim" |
+> | Mobile 430 px | tanpa overflow horizontal (`scrollWidth == clientWidth`) |
+>
+> **Uji end-to-end lewat UI (alat nyata):**
+>
+> | Aksi | Hasil |
+> |---|---|
+> | Ubah "ambang tutup" 0,55 → 0,52 lalu Simpan | config **v56 applied**, drawer menampilkan "Config v56 diterapkan alat." |
+> | Kirim ambang buka 0,2 (< tutup) | backend menolak, UI menampilkan `valve.open_threshold — harus > close_threshold`; config **tidak berubah** (v62 tetap) |
+> | Klik Buka → konfirmasi | HTTP 200, telemetry berikutnya `{"state":"open","mode":"manual"}` |
+> | Klik AUTO | kembali `auto`, katup tertutup |
+>
+> **Dua bug nyata yang ditemukan & diperbaiki saat uji ini:**
+> 1. **Klien WS tidak pernah tersambung.** `io('/ws')` dibaca socket.io sebagai
+>    *namespace*, bukan path — klien menembak `/socket.io/` dan badge selamanya
+>    "MENYAMBUNG". Perbaikan: `io(url, { path: '/ws' })`, dengan dukungan
+>    `VITE_WS_URL` berupa URL penuh maupun path.
+> 2. **Race ACK vs respons HTTP.** `config/ack` lewat WS bisa tiba **sebelum**
+>    `PUT /api/config` selesai; respons yang membawa `status:"pending"` lalu
+>    menimpa status `applied` dan drawer terus menampilkan "Menunggu ACK alat…".
+>    Perbaikan: status final per versi disimpan di ref, dan respons HTTP tidak
+>    boleh menurunkan status versi yang sudah di-ACK.
+>
+> Catatan desain: lima metrik digambar sebagai **small multiples** (satu baris
+> per metrik, sumbu-Y sendiri, sumbu-X bersama), bukan satu bidang dengan lima
+> sumbu-Y. Skala °C 18–32, %RH 60–90, pH 3,8–5,5, dan mg/L 0–3 saling menimpa
+> sehingga bentuk kurva hilang — versi lima-sumbu-di-satu-bidang sudah dicoba
+> dan terbukti tidak terbaca. Dicatat di CONVENTIONS §10.
+
 ### M3.5 Kalibrasi dari dashboard
-- [ ] Tampilkan `ph_v` & `mq3_v` live
-- [ ] Simpan V1/pH1 dan V2/pH2 → hitung slope/offset
-- [ ] Peringatan bila `r0_kohm` null
+- [x] Tampilkan `ph_v` & `mq3_v` live
+- [x] Simpan V1/pH1 dan V2/pH2 → hitung slope/offset
+- [x] Peringatan bila `r0_kohm` null
 
 **AC:** kalibrasi dikirim sebagai config dan di-ACK alat.
+
+> **Lulus 28 Nov 2026.** `A2 live` (ph_v) dan `A3 live` (mq3_v) tampil dengan 4
+> desimal dan ikut berubah tiap sampel 10 s. Drawer juga menampilkan |V1−V2| dan
+> **pH hitung** memakai rumus PRD §10.1 dari nilai form, sehingga pengguna bisa
+> memverifikasi slope sebelum menyimpan. `calibrated_at` diisi epoch detik saat
+> menyimpan (bentuk yang benar-benar dibaca firmware, CONVENTIONS §10).
+>
+> Peringatan `r0_kohm` null tampil sebagai banner kuning di atas drawer:
+> "R0 MQ-3 kosong — otomasi alkohol nonaktif, hanya purge cadangan yang berjalan."
+> Nilai kalibrasi yang dikirim tetap divalidasi backend: |V1−V2| < 0,05 V ditolak
+> dengan `calibration.ph.v2 — jarak |V1-V2| harus 0.05-3.0 V` (diuji lewat UI).
 
 ---
 

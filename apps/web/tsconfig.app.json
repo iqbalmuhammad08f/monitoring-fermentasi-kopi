@@ -22,9 +22,5 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  // `src/legacy` berisi kerangka visual frontend lama yang disimpan sebagai
-  // referensi untuk M3.4. Kode itu masih memakai kontrak data lama yang sudah
-  // dihapus, jadi sengaja TIDAK ikut build sampai dirombak.
-  "include": ["src"],
-  "exclude": ["src/legacy"]
+  "include": ["src"]
 }

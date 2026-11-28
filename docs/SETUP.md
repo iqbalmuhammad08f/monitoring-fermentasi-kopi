@@ -613,7 +613,7 @@ Semua waktu ISO-8601 UTC. Konversi ke `Asia/Jakarta` hanya di frontend.
 
 ---
 
-## 7. Frontend (M3 — LANGKAH 0 selesai, dashboard penuh di M3.4)
+## 7. Frontend (M3 — dashboard selesai)
 
 `apps/web` berisi dashboard React 19 + Vite 8 + Tailwind 4 + recharts 3.
 Frontend **berdiri sendiri** (bukan npm workspaces): install dan jalankan dari
@@ -627,22 +627,33 @@ npm run dev                  # http://localhost:5173
 npm run build                # dist/ untuk Nginx
 ```
 
-Keadaan saat ini (28 Nov 2026):
+Struktur (M3.4 selesai 28 Nov 2026):
 
-- Lapisan visual sudah ada: `src/index.css` (token dark/copper), `ui/Led`,
-  `ui/Icon`, `Skeletons`, `ConnectionBadge`.
-- `src/App.tsx` masih berupa halaman status integrasi: memeriksa `/api/health`
-  dan `/api/overview` tiap 10 detik, **tanpa memalsukan data sensor**.
-- `src/legacy/` menyimpan kerangka panel lama (`TelemetryChart`, `DataTable`,
-  `Header`, `ParameterStrip`, `DeviceSpecTable`, `SettingsPanel`) sebagai
-  referensi visual. Folder ini **dikecualikan** dari `tsc -b` dan Vite karena
-  masih memakai kontrak `{dev_id, ts, tmp, ph, etoh}` yang sudah dihapus.
-- Dependensi `mqtt` sudah dihapus dari `package.json`; klien realtime hanya
-  `socket.io-client` (browser tidak boleh membawa kredensial broker).
+| Berkas | Isi |
+|---|---|
+| `src/lib/api.ts` | fetch `/api/*`, error backend → pesan Indonesia (`ApiError`) |
+| `src/lib/realtime.ts` | socket.io ke `/ws`; 3× reconnect gagal → sinyal polling |
+| `src/hooks/useDashboard.ts` | REST + WS + polling fallback, aksi katup & config |
+| `src/types/api.ts` | tipe kontrak backend (`ReadingPoint`, `DeviceConfig`, event WS) |
+| `src/utils/thresholds.ts` | daftar 5 sensor + evaluasi ambang dari **config backend** |
+| `src/components/SensorCards.tsx` | 5 kartu, `null` → `--` + peringatan |
+| `src/components/TelemetryChart.tsx` | small multiples 5 metrik, gap untuk `null` |
+| `src/components/ValvePanel.tsx` | AUTO/MANUAL + OPEN/CLOSED + konfirmasi |
+| `src/components/SettingsDrawer.tsx` | kalibrasi pH/MQ-3, ambang, parameter katup |
+| `src/components/ParameterStrip.tsx` | min/max/rata-rata 5 metrik |
+| `src/components/DataTable.tsx` | riwayat (tanpa CSV, PRD §3.2) |
 
-Dashboard penuh dibangun di M3.4: `lib/api.ts`, `lib/realtime.ts`,
-`hooks/useDashboard.ts`, `types/api.ts`, `utils/thresholds.ts`, plus `SensorCards`,
-`ValvePanel`, `SettingsDrawer`. Lihat [`TASKS.md`](TASKS.md) M3.4.
+Catatan penting:
+
+- Frontend **tidak** terhubung ke MQTT. Dependensi `mqtt` sudah dihapus; klien
+  realtime hanya `socket.io-client` (browser tidak boleh membawa kredensial
+  broker).
+- Ambang batas selalu dibaca dari `config.thresholds` backend. Tidak ada
+  konstanta ambang di frontend, sehingga mengubah ambang dari drawer langsung
+  mengubah sorotan kartu.
+- `VITE_WS_URL` menerima path (`/ws`, default) atau URL penuh
+  (`ws://localhost:3000/ws`) bila backend berada di origin lain.
+- Recharts dimuat lazy dalam chunk terpisah; shell tampil lebih dulu.
 
 ### 7.1 Cara frontend mengambil data
 
@@ -657,7 +668,18 @@ Frontend **tidak** terhubung ke broker MQTT. Semua data lewat backend:
 | Simpan pengaturan | `PUT /api/config` |
 
 Fallback: bila WebSocket gagal reconnect 3×, frontend polling `/api/overview` tiap 10 detik
-(PRD §12.6).
+(PRD §12.6). Saat fallback aktif, badge header berubah menjadi `POLL 10S` dan footer
+menampilkan `POLLING 10 S`.
+
+Cek cepat setelah `npm run dev`:
+
+| Yang diperiksa | Tanda benar |
+|---|---|
+| WebSocket | badge header `LIVE`, footer `· LIVE` |
+| Data alat masuk | kartu sensor terisi, "data terakhir N detik" berdetak |
+| Gap sensor | kartu menampilkan `--` + "sensor tidak terbaca" (bukan 0) |
+| Config | ubah nilai di drawer → `Config vN diterapkan alat.` |
+| Katup | klik Buka → dialog konfirmasi → telemetry `open/manual` |
 
 > **Kenapa tidak MQTT langsung dari browser?** Kredensial broker akan ikut ke bundle JS dan
 > bisa dibaca siapa pun lewat DevTools. Keputusan dan alasannya ada di
@@ -677,6 +699,12 @@ server: {
   },
 }
 ```
+
+> **Path WebSocket, bukan namespace.** Gateway NestJS memakai
+> `@WebSocketGateway({ path: '/ws' })`, jadi klien harus
+> `io(url, { path: '/ws' })`. Menulis `io('/ws')` membuat socket.io memakai
+> `/ws` sebagai *namespace* di path default `/socket.io/` dan koneksi tidak
+> pernah tersambung.
 
 ### 7.3 Produksi
 

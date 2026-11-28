@@ -37,12 +37,15 @@ digambar sebagai gap.
 
 ## Status
 
-M3 LANGKAH 0: lapisan visual sudah disalin (token `index.css`, `ui/Led`,
-`ui/Icon`, `Skeletons`, `ConnectionBadge`). Kerangka panel lama disimpan di
-`src/legacy/` sebagai referensi dan **tidak** ikut build (`tsconfig.app.json`
-mengecualikannya) karena masih memakai kontrak data perangkat lain.
+M3.4 **selesai 28 Nov 2026**, diverifikasi dengan data alat nyata:
 
-Dashboard fungsional (5 kartu sensor, grafik, panel katup, drawer pengaturan)
-dibangun di M3.4 di atas `lib/api.ts` + `lib/realtime.ts`. Lihat
-[`docs/TASKS.md`](../../docs/TASKS.md) M3 dan
+- 5 kartu sensor (label alkohol "estimasi", satuan mg/L); `null` tampil `--`
+- grafik small multiples 1j/6j/24j dengan gap untuk nilai `null`
+- panel katup AUTO/MANUAL + dialog konfirmasi + status "menunggu konfirmasi"
+- drawer pengaturan: kalibrasi pH 2 titik (+`ph_v` live), MQ-3 (+`mq3_v` live),
+  9 ambang, 7 parameter katup + purge; status pending/applied/rejected
+- fallback polling 10 detik saat WebSocket putus
+
+Tidak ada data mock. Ambang batas dibaca dari config backend, bukan konstanta
+lokal. Lihat [`docs/TASKS.md`](../../docs/TASKS.md) M3.4–M3.5 dan
 [`docs/SETUP.md`](../../docs/SETUP.md) §7.
