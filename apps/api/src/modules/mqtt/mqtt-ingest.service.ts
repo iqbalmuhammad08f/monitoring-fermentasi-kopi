@@ -29,8 +29,6 @@ export interface IngestResult {
   reason?: string;
 }
 
-const ONLINE_WINDOW_MS = 30_000;
-
 /**
  * Logika ingest MQTT. Dipisah dari koneksi broker (`MqttService`) agar bisa
  * dipanggil langsung dari test tanpa broker.
@@ -288,11 +286,8 @@ export class MqttIngestService {
   }
 }
 
-/** Apakah device dianggap online: status online DAN last_seen_at ≤ 30 detik. */
-export function isDeviceOnline(status: string, lastSeenAt: Date | null, now = Date.now()): boolean {
-  if (status !== 'online' || !lastSeenAt) return false;
-  return now - lastSeenAt.getTime() <= ONLINE_WINDOW_MS;
-}
+// Definisi "online" (status + 30 detik) hanya ada di DeviceService.isOnline
+// supaya badge dashboard dan penjagaan POST /api/valve tidak bisa berbeda.
 
 async function touchOnline(
   devices: DeviceService,

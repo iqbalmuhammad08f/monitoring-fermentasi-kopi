@@ -27,8 +27,9 @@ export interface OverviewResponse {
   server_time: string;
 }
 
-/** Badge online: status online DAN last_seen_at ≤ 30 detik (PRD §10.5). */
-const ONLINE_WINDOW_MS = 30_000;
+// Badge online (status online DAN last_seen_at ≤ 30 detik, PRD §7.5) memakai
+// satu definisi di DeviceService.isOnline agar dashboard dan penjagaan
+// POST /api/valve tidak bisa berbeda pendapat.
 
 @Injectable()
 export class ReadingsQueryService {
@@ -56,7 +57,7 @@ export class ReadingsQueryService {
         status: device.status,
         last_seen_at: device.lastSeenAt?.toISOString() ?? null,
         stale_for_s: staleFor,
-        online: device.status === 'online' && staleFor !== null && staleFor * 1000 <= ONLINE_WINDOW_MS,
+        online: this.devices.isOnline(device),
       },
       reading: latest ? toReadingPoint(latest) : null,
       config: configSummary(device),

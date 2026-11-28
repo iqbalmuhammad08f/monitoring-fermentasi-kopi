@@ -206,7 +206,7 @@ Verifikasi:
 ```bash
 python3 tools/verify-m2-ingest.py       # dedupe, invalid payload, LWT
 python3 tools/verify-m2-broker.py       # ACL per device
-python3 tools/verify-m3-realtime.py     # WS, config sync, katup (ACK palsu)
+python3 tools/verify-m3-realtime.py     # WS, config sync, katup (ACK palsu), 28 cek
 python3 tools/verify-m3-device.py       # config + katup dengan ALAT NYATA
 ```
 

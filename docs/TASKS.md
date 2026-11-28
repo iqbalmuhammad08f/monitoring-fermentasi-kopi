@@ -772,8 +772,9 @@ Aturan:
 
 **AC:** event sampai ke klien < 1 detik setelah ingest.
 
-> **Lulus 28 Nov 2026 19:47 WIB** — `python3 tools/verify-m3-realtime.py` **29/29 OK**
-> (jalur palsu) dan `python3 tools/verify-m3-device.py` **8/8 OK** (alat nyata).
+> **Lulus 28 Nov 2026** — `python3 tools/verify-m3-realtime.py` **28/28 OK + 1 SKIP**
+> (jalur palsu; SKIP hanya timeout saat alat asli menjawab) dan
+> `python3 tools/verify-m3-device.py` **8/8 OK** (alat nyata).
 >
 > | Uji | Hasil |
 > |---|---|
