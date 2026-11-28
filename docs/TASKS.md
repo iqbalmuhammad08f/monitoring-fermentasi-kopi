@@ -663,6 +663,38 @@ Aturan:
 > bukan kehilangan data. Ini konsisten dengan desain firmware (satu task
 > jaringan) dan tidak memengaruhi AC backend.
 >
+**Penyelarasan config DB dengan alat (28 Nov 2026 17:40 WIB).**
+>
+> Config aktif alat dibaca lewat perintah serial `CFG` **tanpa reset** (reset
+> akan menghapus ring buffer). Ditemukan 3 selisih nyata DB vs alat:
+> `config_version` 1 vs 39, `calibration.mq3.r0_kohm` null vs **183,1**,
+> `calibration.mq3.calibrated_at` null vs epoch `1795793346`. Semua diselaraskan
+> dengan `tools/sync-device-config.py --apply`; verifikasi ulang menyatakan
+> "Database sudah selaras dengan alat" (41 field cocok).
+>
+> Dua bug kontrak ikut diperbaiki:
+> 1. `DEFAULT_CONFIG` backend memakai `r0_kohm: null`, padahal alat nyata
+>    memakai 183,1 kΩ sejak config v33. Device baru dari seed akan mendapat
+>    otomasi alkohol **nonaktif** secara keliru. Kini default memakai nilai
+>    nyata + `status: estimated_air_clean`.
+> 2. Tipe `calibrated_at` salah: backend memakai ISO string (sesuai contoh
+>    PRD §12.4), tetapi firmware mem-parse dengan
+>    `v["calibrated_at"].is<int64_t>()`. String ISO **diabaikan** firmware dan
+>    disimpan sebagai `null`, sehingga jejak waktu kalibrasi hilang. Tipe
+>    diubah ke epoch detik (integer); penyimpangan dari PRD dicatat di
+>    CONVENTIONS §10.
+>
+> **Kehilangan data 5 record (16359–16363) — penyebab: proses pengembangan,
+> bukan firmware/backend.** Saat menjalankan `npm run build` pukul 17:40:29,
+> `nest build` menghapus `dist/` milik proses `start:dev` yang sedang berjalan,
+> sehingga API mati **60 detik** (17:40:29 → 17:41:29) dan tidak ada subscriber
+> MQTT. Alat tetap publish (uptime kontinu 1020 → 1080 s, **bukan reboot**),
+> tetapi record yang terkirim selama API mati hilang karena QoS 0. Setelah API
+> hidup, 3 record/32 s masuk normal dengan lag 0,85–1,16 s dan **tanpa celah**.
+> Pelajaran: jangan menjalankan `npm run build` saat `start:dev` aktif, atau
+> jalankan build ke direktori terpisah. Ini contoh nyata kebutuhan QoS 1 /
+> subscriber persisten yang sudah dicatat di CONVENTIONS §10.
+>
 > Catatan: data sintetis seed (8640 baris) **dihapus** setelah alat terbukti
 > mengirim data nyata, supaya grafik tidak mencampur data palsu dengan data
 > alat. Seed tetap bisa dipasang lagi dengan `npm run seed:demo` kapan pun.

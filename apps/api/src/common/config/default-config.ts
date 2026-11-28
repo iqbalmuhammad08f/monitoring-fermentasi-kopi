@@ -12,7 +12,16 @@ export interface PhCalibration {
   ph1: number | null;
   v2: number | null;
   ph2: number | null;
-  calibrated_at: string | null;
+  /**
+   * Epoch detik UTC (integer), BUKAN string ISO.
+   *
+   * Firmware v1.1 mem-parse field ini dengan
+   * `v["calibrated_at"].is<int64_t>()`; string ISO akan diabaikan dan
+   * disimpan sebagai null, sehingga jejak waktu kalibrasi hilang. PRD §12.4
+   * mencontohkan ISO-8601, jadi perilaku firmware ini dicatat sebagai
+   * penyimpangan kontrak di CONVENTIONS §10.
+   */
+  calibrated_at: number | null;
 }
 
 export interface Mq3Calibration {
@@ -21,7 +30,8 @@ export interface Mq3Calibration {
   vcc: number;
   a: number;
   b: number;
-  calibrated_at: string | null;
+  /** Epoch detik UTC (integer). Lihat catatan di `PhCalibration`. */
+  calibrated_at: number | null;
   status: string;
 }
 
@@ -78,9 +88,15 @@ export interface DeviceConfigPayload {
 }
 
 /**
- * Nilai awal demo. `r0_kohm` sengaja `null`: MQ-3 belum dikalibrasi resmi, dan
- * `null` berarti otomasi alkohol nonaktif (fallback purge tetap jalan).
- * Jangan diisi 0 — 0 bukan "belum dikalibrasi".
+ * Nilai awal demo.
+ *
+ * `r0_kohm` memakai **183,1 kΩ**, nilai nyata yang terukur setelah burn-in dan
+ * sudah dipakai alat sejak config v33 (diverifikasi lewat `CFG` 28 Nov 2026).
+ * Sengaja BUKAN `null`: `null` berarti otomasi alkohol nonaktif, sedangkan pada
+ * alat ini otomasi aktif. Jangan diisi 0 — 0 bukan "belum dikalibrasi".
+ *
+ * Kalibrasi pH masih memakai angka contoh PRD (3,04 V & 2,53 V) karena probe
+ * belum dikalibrasi dengan buffer asli; ganti lewat panel pengaturan (M3).
  */
 export const DEFAULT_CONFIG: DeviceConfigPayload = {
   schema: 1,
@@ -103,13 +119,16 @@ export const DEFAULT_CONFIG: DeviceConfigPayload = {
       calibrated_at: null,
     },
     mq3: {
-      r0_kohm: null,
+      // 183,1 kΩ = Rs udara bersih terukur setelah burn-in (HARDWARE §7.3),
+      // ditandai estimasi. BUKAN null: null berarti otomasi alkohol nonaktif,
+      // dan alat nyata sudah memakai nilai ini sejak config v33.
+      r0_kohm: 183.1,
       rl_kohm: 10.0,
       vcc: 5.0,
       a: 0.4,
       b: -1.43,
-      calibrated_at: null,
-      status: 'pending_burn_in',
+      calibrated_at: 1795793346,
+      status: 'estimated_air_clean',
     },
   },
   thresholds: {

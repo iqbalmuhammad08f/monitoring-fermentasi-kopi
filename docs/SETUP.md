@@ -457,6 +457,11 @@ Catatan:
   driver adapter `@prisma/adapter-pg`.
 - Koneksi DB dipaksa UTC (`-c timezone=UTC`). Tanpa itu `@prisma/adapter-pg`
   menggeser `timestamptz` sebesar offset zona server.
+> **Jangan jalankan `npm run build` saat `npm run start:dev` aktif.** `nest build`
+> menghapus `dist/` milik watcher, membuat API mati sampai restart. Selama API
+> mati tidak ada subscriber MQTT dan record alat **hilang** karena QoS 0.
+> Untuk memeriksa tipe, pakai `npm run typecheck` saja.
+
 - Backend butuh kredensial MQTT (`MQTT_USERNAME`/`MQTT_PASSWORD` di `.env`).
   Tanpa kredensial, broker menolak dan `GET /api/health` menampilkan
   `mqtt.state` bukan `connected` (API tetap hidup).
@@ -532,7 +537,26 @@ podman exec kopi-mosquitto mosquitto_pub -h 127.0.0.1 \
 > `delete from readings where msg_id like '%:seed:%';` bila ingin grafik hanya
 > berisi data alat.
 
-### 6.5 Format error & waktu
+### 6.5 Menyelaraskan config DB dengan alat
+
+Bila `devices.config` berbeda dari config yang benar-benar dipakai alat (mis.
+pernah diubah lewat MQTT langsung saat uji M1):
+
+```bash
+python3 tools/sync-device-config.py           # tampilkan selisih saja
+python3 tools/sync-device-config.py --apply   # tulis ke database
+```
+
+Tool membaca `CFG` dari serial **tanpa reset** — reset akan menghapus ring
+buffer 360 record. Sumber kebenaran adalah alat, karena config aktif ada di NVS
+firmware. Field PRD yang tidak dikirim balik firmware
+(`calibration.mq3.status`) dipertahankan, tidak dihapus.
+
+> `calibration.*.calibrated_at` memakai **epoch detik (integer)**, bukan string
+> ISO. Firmware mengabaikan string ISO dan menyimpannya sebagai `null`. Lihat
+> CONVENTIONS §10.
+
+### 6.6 Format error & waktu
 
 Semua error berbentuk:
 
@@ -591,7 +615,7 @@ Saat mematikan: hentikan backend/frontend (`Ctrl+C`), lalu `docker compose down`
 | Seed demo | `cd apps/api && npm run seed:demo` |
 | Reset seed | `cd apps/api && npm run seed:reset` |
 | Typecheck backend | `cd apps/api && npm run typecheck` |
-| Build backend | `cd apps/api && npm run build` |
+| Build backend | `cd apps/api && npm run build` (**hentikan `start:dev` dulu**) |
 | Verifikasi ingest | `python3 tools/verify-m2-ingest.py` |
 | Verifikasi ACL broker | `python3 tools/verify-m2-broker.py` |
 
