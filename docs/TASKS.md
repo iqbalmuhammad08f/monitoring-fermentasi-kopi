@@ -1002,12 +1002,15 @@ Aturan:
 - [x] Basic Auth (bila demo publik)
 - [x] Backup `pg_dump` harian
 - [x] Restart policy + log rotation
-- [ ] **Reboot VPS** untuk membuktikan "jalan setelah reboot tanpa intervensi"
+- [x] **Reboot VPS** membuktikan "jalan setelah reboot tanpa intervensi" (dibuktikan 28 Nov 2026 22:21 WIB)
 
 **AC:** sistem jalan setelah reboot VPS tanpa intervensi manual.
 
-> **Status 28 Nov 2026 22:15 WIB — terpasang dan terverifikasi, kecuali AC reboot
-> (`[ ]` di atas, belum diuji).** Rincian dan prosedur di
+> **LULUS 28 Nov 2026 22:21 WIB — termasuk AC reboot.**
+> `systemctl reboot`; dalam 27 detik kelima container hidup kembali
+> (`unless-stopped`), `/api/health` = `ok`/`database:up`/`mqtt connected`,
+> dashboard 200, TLS 8883 `Verify return code: 0`, dan 1883/3000/5432/8080
+> tetap tertutup. Tidak ada perintah manual setelah reboot. Rincian dan prosedur di
 > [`docs/DEPLOY.md`](DEPLOY.md).
 >
 > | Bukti | Hasil |
