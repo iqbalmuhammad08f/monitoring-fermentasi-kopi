@@ -1,0 +1,62 @@
+# Nginx untuk dashboard (M3.4).
+# Satu origin: halaman statis + /api + /ws semuanya lewat sini.
+
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 80;
+    server_name _;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    # Aset ber-hash aman di-cache lama; index.html tidak boleh.
+    location /assets/ {
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+        try_files $uri =404;
+    }
+
+    # SPA fallback: rute klien apa pun dilayani index.html.
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    # Nama service `api` di-resolve SAAT NGINX START lewat getaddrinfo
+    # (/etc/hosts + DNS container). Ini sengaja dipilih daripada
+    # `resolver` + variabel:
+    #   - podman (mesin pengembangan ini) menaruh alias service di /etc/hosts,
+    #     sehingga DNS internalnya tidak menjawab query `resolver` untuk `api`;
+    #   - `docker-compose.yml` sudah menempatkan `web` setelah `api`, jadi nama
+    #     itu pasti ada saat Nginx start.
+    # Konsekuensi: bila container `api` dibuat ulang sendirian, IP lama tertahan
+    # sampai `web` di-restart. Jalankan `docker compose --profile app up -d
+    # --build` (bukan `restart api`) agar keduanya ikut dibuat ulang.
+    location /api/ {
+        proxy_pass http://${API_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # PUT /api/config menunggu ACK alat (≤30 s), POST /api/valve menunggu
+        # ACK ≤10 s. Default 60 s cukup, tetapi dinaikkan agar tidak memotong
+        # request yang lambat saat broker sibuk.
+        proxy_read_timeout 90s;
+    }
+
+    location /ws/ {
+        proxy_pass http://${API_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        # WebSocket long-lived: jangan putus karena idle.
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}

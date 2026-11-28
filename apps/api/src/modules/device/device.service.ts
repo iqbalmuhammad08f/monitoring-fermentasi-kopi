@@ -9,6 +9,9 @@ export interface TouchDeviceInput {
   firmwareVersion?: string | null;
 }
 
+/** Badge online: status online DAN last_seen_at ≤ 30 detik (PRD §7.5). */
+export const ONLINE_WINDOW_MS = 30_000;
+
 @Injectable()
 export class DeviceService {
   private readonly logger = new Logger(DeviceService.name);
@@ -57,6 +60,37 @@ export class DeviceService {
 
   async findByDeviceId(deviceId: string): Promise<Device | null> {
     return this.prisma.device.findUnique({ where: { deviceId } });
+  }
+
+  /**
+   * Simpan config penuh + naikkan versi, status `pending`.
+   * `config_updated_at` dicatat saat konfigurasi DIKIRIM, bukan saat ACK —
+   * UI memakainya untuk "menunggu konfirmasi alat sejak ...".
+   */
+  async updateConfig(
+    deviceId: string,
+    config: { version: number } & object,
+  ): Promise<Device> {
+    return this.prisma.device.update({
+      where: { deviceId },
+      data: {
+        config: config as unknown as Prisma.InputJsonValue,
+        configVersion: config.version,
+        configStatus: 'pending',
+        configUpdatedAt: new Date(),
+      },
+    });
+  }
+
+  /** Hasil ACK alat: `applied` atau `rejected`. */
+  async setConfigStatus(deviceId: string, status: 'applied' | 'rejected'): Promise<Device> {
+    return this.prisma.device.update({ where: { deviceId }, data: { configStatus: status } });
+  }
+
+  /** Device online bila status online DAN `last_seen_at` ≤ 30 detik (PRD §7.5). */
+  isOnline(device: Device, now = Date.now()): boolean {
+    if (device.status !== 'online' || !device.lastSeenAt) return false;
+    return now - device.lastSeenAt.getTime() <= ONLINE_WINDOW_MS;
   }
 
   async findFirst(): Promise<Device | null> {

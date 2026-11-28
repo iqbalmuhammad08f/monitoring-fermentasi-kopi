@@ -150,6 +150,67 @@ export class HealthDto {
   sensor_ok?: SensorOkDto | null;
 }
 
+/**
+ * ACK config dari firmware (`kopi/v1/{id}/config/ack`).
+ * Bentuk nyata firmware v1.1 — lihat `telemetryBuildConfigAckJson`.
+ */
+export class ConfigAckDto {
+  @IsOptional()
+  @IsIn([1])
+  schema?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  device_id?: string;
+
+  @IsInt()
+  @Min(1)
+  version!: number;
+
+  @IsIn(['applied', 'rejected'])
+  status!: 'applied' | 'rejected';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  reason?: string | null;
+
+  @IsOptional()
+  @IsISO8601()
+  applied_at?: string | null;
+}
+
+/**
+ * ACK command dari firmware (`kopi/v1/{id}/command/ack`).
+ * Bentuk nyata firmware v1.1 — lihat `telemetryBuildCommandAckJson`.
+ */
+export class CommandAckDto {
+  @IsOptional()
+  @IsIn([1])
+  schema?: number;
+
+  @IsString()
+  @MaxLength(128)
+  command_id!: string;
+
+  @IsIn(['applied', 'rejected'])
+  status!: 'applied' | 'rejected';
+
+  @IsOptional()
+  @IsISO8601()
+  applied_at?: string | null;
+
+  @IsOptional()
+  @IsIn(['open', 'closed'])
+  valve_state?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  error?: string | null;
+}
+
 export class TelemetryDto {
   @IsIn([1])
   schema!: number;

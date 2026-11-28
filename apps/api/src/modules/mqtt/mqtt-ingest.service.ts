@@ -1,10 +1,26 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validateSync, type ValidationError } from 'class-validator';
+import { DomainEventsService } from '../../common/events/domain-events.service';
 import { DeviceService } from '../device/device.service';
 import { ReadingsService, type ReadingInput } from '../readings/readings.service';
-import type { EventDto, StatusDto, TelemetryDto } from './dto/mqtt-payload.dto';
-import { EventDto as EventDtoClass, StatusDto as StatusDtoClass, TelemetryDto as TelemetryDtoClass } from './dto/mqtt-payload.dto';
+import { toReadingPoint } from '../readings/readings.mapper';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { ValveStateCacheService } from '../realtime/valve-state-cache.service';
+import type {
+  CommandAckDto,
+  ConfigAckDto,
+  EventDto,
+  StatusDto,
+  TelemetryDto,
+} from './dto/mqtt-payload.dto';
+import {
+  CommandAckDto as CommandAckDtoClass,
+  ConfigAckDto as ConfigAckDtoClass,
+  EventDto as EventDtoClass,
+  StatusDto as StatusDtoClass,
+  TelemetryDto as TelemetryDtoClass,
+} from './dto/mqtt-payload.dto';
 import { IngestMetricsService } from './ingest-metrics.service';
 
 export interface IngestResult {
@@ -12,6 +28,8 @@ export interface IngestResult {
   duplicate?: boolean;
   reason?: string;
 }
+
+const ONLINE_WINDOW_MS = 30_000;
 
 /**
  * Logika ingest MQTT. Dipisah dari koneksi broker (`MqttService`) agar bisa
@@ -30,6 +48,9 @@ export class MqttIngestService {
     private readonly readings: ReadingsService,
     private readonly devices: DeviceService,
     private readonly metrics: IngestMetricsService,
+    private readonly realtime: RealtimeGateway,
+    private readonly events: DomainEventsService,
+    private readonly valveState: ValveStateCacheService,
   ) {}
 
   async handleTelemetry(rawPayload: string, topicDeviceId: string): Promise<IngestResult> {
@@ -67,6 +88,21 @@ export class MqttIngestService {
       // punya `recorded_at` lama tetapi membuktikan device hidup SEKARANG.
       await touchOnline(this.devices, payload.device_id, reading.receivedAt, payload.firmware);
 
+      // Live push ke dashboard (PRD §12.6). Duplikat tidak diemit ulang agar
+      // grafik tidak menerima titik yang sama dua kali.
+      this.valveState.update(
+        payload.device_id,
+        reading.valveState,
+        reading.valveMode,
+        reading.recordedAt.toISOString(),
+      );
+      this.realtime.emitReading(payload.device_id, toReadingPoint(reading));
+      this.realtime.emitDeviceStatus(payload.device_id, {
+        device_id: payload.device_id,
+        status: 'online',
+        last_seen_at: reading.receivedAt.toISOString(),
+      });
+
       return { accepted: true, duplicate: false };
     } catch (error) {
       this.metrics.markError(`telemetry ${payload.msg_id}: ${(error as Error).message}`);
@@ -85,8 +121,11 @@ export class MqttIngestService {
       this.metrics.markMessage();
       if (legacy === 'offline') {
         await this.devices.markOffline(topicDeviceId);
+        this.emitStatus(topicDeviceId, 'offline', null);
       } else {
-        await this.devices.touch(topicDeviceId, { status: 'online', lastSeenAt: new Date() });
+        const at = new Date();
+        await this.devices.touch(topicDeviceId, { status: 'online', lastSeenAt: at });
+        this.emitStatus(topicDeviceId, 'online', at);
       }
       this.logger.debug(`status legacy "${legacy}" dari ${topicDeviceId}`);
       return { accepted: true };
@@ -106,14 +145,14 @@ export class MqttIngestService {
 
     if (payload.status === 'offline') {
       await this.devices.markOffline(topicDeviceId);
+      this.emitStatus(topicDeviceId, 'offline', null);
       this.logger.log(`LWT offline: ${topicDeviceId}`);
       return { accepted: true };
     }
 
-    await this.devices.touch(topicDeviceId, {
-      status: 'online',
-      lastSeenAt: payload.at ? new Date(payload.at) : new Date(),
-    });
+    const at = payload.at ? new Date(payload.at) : new Date();
+    await this.devices.touch(topicDeviceId, { status: 'online', lastSeenAt: at });
+    this.emitStatus(topicDeviceId, 'online', at);
     return { accepted: true };
   }
 
@@ -138,24 +177,75 @@ export class MqttIngestService {
       case 'heartbeat': {
         const at = payload.at ? new Date(payload.at) : new Date();
         await this.devices.touch(topicDeviceId, { status: 'online', lastSeenAt: at });
+        this.emitStatus(topicDeviceId, 'online', at);
         this.logger.debug(
           `heartbeat ${topicDeviceId} uptime=${payload.uptime_s ?? '-'}s heap=${payload.free_heap ?? '-'} buffer=${payload.buffer_pending ?? '-'}`,
         );
         break;
       }
-      case 'valve.changed':
+      case 'valve.changed': {
+        const at = payload.at ? new Date(payload.at) : new Date();
         this.logger.log(
           `valve.changed ${topicDeviceId}: ${payload.from ?? '?'} -> ${payload.to ?? '?'} (${payload.reason ?? '?'}, trigger=${payload.trigger_value ?? '-'})`,
         );
-        await this.devices.touch(topicDeviceId, { status: 'online', lastSeenAt: new Date() });
+        await this.devices.touch(topicDeviceId, { status: 'online', lastSeenAt: at });
+        const previous = this.valveState.previous(topicDeviceId);
+        this.valveState.update(topicDeviceId, payload.to ?? null, null, at.toISOString());
+        this.realtime.emitValveChanged(topicDeviceId, {
+          device_id: topicDeviceId,
+          // `from` dari payload firmware lebih autoritatif; cache hanya
+          // fallback saat event tidak menyertakannya.
+          from: payload.from ?? previous,
+          to: payload.to ?? null,
+          reason: payload.reason ?? null,
+          at: at.toISOString(),
+          trigger_value: payload.trigger_value ?? null,
+        });
         break;
+      }
       case 'boot':
         this.logger.log(`boot ${topicDeviceId}: ${payload.message ?? '-'} firmware=${payload.firmware ?? '-'}`);
         await this.devices.touch(topicDeviceId, { status: 'online', lastSeenAt: new Date() });
+        this.emitStatus(topicDeviceId, 'online', new Date());
         break;
     }
 
     return { accepted: true };
+  }
+
+  /** `kopi/v1/{id}/config/ack` — diteruskan ke listener config (M3.2). */
+  async handleConfigAck(rawPayload: string, topicDeviceId: string): Promise<IngestResult> {
+    const parsed = this.parse<ConfigAckDto>(rawPayload, ConfigAckDtoClass, 'config/ack');
+    if (!parsed.ok) return parsed.result;
+
+    const payload = parsed.value;
+    if (payload.device_id && payload.device_id !== topicDeviceId) {
+      this.metrics.increment('invalid_payload');
+      return { accepted: false, reason: 'device_id_mismatch' };
+    }
+
+    this.metrics.markMessage();
+    await this.events.emitConfigAck(payload, topicDeviceId);
+    return { accepted: true };
+  }
+
+  /** `kopi/v1/{id}/command/ack` — diteruskan ke listener valve (M3.3). */
+  async handleCommandAck(rawPayload: string, topicDeviceId: string): Promise<IngestResult> {
+    const parsed = this.parse<CommandAckDto>(rawPayload, CommandAckDtoClass, 'command/ack');
+    if (!parsed.ok) return parsed.result;
+
+    const payload = parsed.value;
+    this.metrics.markMessage();
+    await this.events.emitCommandAck(payload, topicDeviceId);
+    return { accepted: true };
+  }
+
+  private emitStatus(deviceId: string, status: 'online' | 'offline', at: Date | null): void {
+    this.realtime.emitDeviceStatus(deviceId, {
+      device_id: deviceId,
+      status,
+      last_seen_at: at?.toISOString() ?? null,
+    });
   }
 
   private parse<T extends object>(
@@ -196,6 +286,12 @@ export class MqttIngestService {
 
     return { ok: true, value: instance };
   }
+}
+
+/** Apakah device dianggap online: status online DAN last_seen_at ≤ 30 detik. */
+export function isDeviceOnline(status: string, lastSeenAt: Date | null, now = Date.now()): boolean {
+  if (status !== 'online' || !lastSeenAt) return false;
+  return now - lastSeenAt.getTime() <= ONLINE_WINDOW_MS;
 }
 
 async function touchOnline(

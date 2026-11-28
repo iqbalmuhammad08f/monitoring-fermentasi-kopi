@@ -500,6 +500,51 @@ python3 tools/verify-m2-ingest.py    # dedupe 100 pesan, invalid payload, null, 
 python3 tools/verify-m2-broker.py    # ACL: device tidak bisa akses topik device lain
 ```
 
+### 6.4a Verifikasi M3 (realtime, config, katup)
+
+```bash
+python3 tools/verify-m3-realtime.py  # 29 pemeriksaan tanpa alat (ACK dipalsukan)
+python3 tools/verify-m3-device.py    # 8 pemeriksaan dengan ALAT NYATA
+```
+
+`verify-m3-realtime.py` membuktikan: event WS `reading.created` < 1 detik,
+`PUT /api/config` + seluruh aturan validasi, ACK 3 level diterima, ACK versi basi
+diabaikan, `POST /api/valve` (payload §12.3, `expires_at` +60 s), 429 rate limit,
+409 offline, 504 timeout, dan event `command.updated`/`valve.changed`.
+
+`verify-m3-device.py` membiarkan ESP32 menjawab sendiri, jadi ia membuktikan
+relay benar-benar bergerak (`valve.state: open` di telemetry berikutnya).
+Alat wajib online.
+
+> **Jangan jalankan serial monitor bersamaan dengan uji ini.**
+> `tools/serial-monitor.py` menarik DTR/RTS dan **me-reset board**; alat akan
+> offline ±60 detik dan uji katup gagal dengan 409 `DEVICE_OFFLINE`. Untuk membaca
+> config aktif tanpa reset, pakai `tools/sync-device-config.py` (§6.5).
+
+Manual tanpa skrip:
+
+```bash
+set -a && . ./.env && set +a
+
+# 1. PUT config -> tunggu ACK (applied/rejected)
+curl -s -X PUT localhost:3000/api/config -H 'Content-Type: application/json' \
+  -d '{"valve":{"close_threshold":0.55}}' | jq '{version, status}'
+podman exec kopi-mosquitto mosquitto_sub -h 127.0.0.1 \
+  -u "$DEVICE_ID" -P "$MQTT_DEVICE_PASSWORD" \
+  -t 'kopi/v1/fermenter-01/config/ack' -C 1 -W 30
+
+# 2. Buka katup 20 detik -> ACK asli
+curl -s -X POST localhost:3000/api/valve -H 'Content-Type: application/json' \
+  -d '{"action":"open","duration_s":20}' | jq '{command_id, status, valve_state}'
+
+# 3. Kembalikan AUTO
+curl -s -X POST localhost:3000/api/valve -H 'Content-Type: application/json' \
+  -d '{"action":"auto"}' | jq '{status, valve_state}'
+
+# 4. Event WS (butuh klien socket.io; lihat tools/verify-m3-realtime.py)
+curl -s localhost:3000/api/health | jq '.mqtt.topics'   # harus memuat config/ack & command/ack
+```
+
 Verifikasi dengan alat nyata (tanpa frontend):
 
 ```bash
@@ -568,17 +613,36 @@ Semua waktu ISO-8601 UTC. Konversi ke `Asia/Jakarta` hanya di frontend.
 
 ---
 
-## 7. Frontend (M3 — sedang dikerjakan)
+## 7. Frontend (M3 — LANGKAH 0 selesai, dashboard penuh di M3.4)
 
-`apps/web` berisi dashboard React 19 + Vite 8 + Tailwind 4. Frontend **berdiri sendiri**
-(bukan npm workspaces): install dan jalankan dari direktorinya.
+`apps/web` berisi dashboard React 19 + Vite 8 + Tailwind 4 + recharts 3.
+Frontend **berdiri sendiri** (bukan npm workspaces): install dan jalankan dari
+direktorinya.
 
 ```bash
 cd apps/web
 cp .env.example .env.local   # opsional; default sudah memakai proxy dev
 npm install
 npm run dev                  # http://localhost:5173
+npm run build                # dist/ untuk Nginx
 ```
+
+Keadaan saat ini (28 Nov 2026):
+
+- Lapisan visual sudah ada: `src/index.css` (token dark/copper), `ui/Led`,
+  `ui/Icon`, `Skeletons`, `ConnectionBadge`.
+- `src/App.tsx` masih berupa halaman status integrasi: memeriksa `/api/health`
+  dan `/api/overview` tiap 10 detik, **tanpa memalsukan data sensor**.
+- `src/legacy/` menyimpan kerangka panel lama (`TelemetryChart`, `DataTable`,
+  `Header`, `ParameterStrip`, `DeviceSpecTable`, `SettingsPanel`) sebagai
+  referensi visual. Folder ini **dikecualikan** dari `tsc -b` dan Vite karena
+  masih memakai kontrak `{dev_id, ts, tmp, ph, etoh}` yang sudah dihapus.
+- Dependensi `mqtt` sudah dihapus dari `package.json`; klien realtime hanya
+  `socket.io-client` (browser tidak boleh membawa kredensial broker).
+
+Dashboard penuh dibangun di M3.4: `lib/api.ts`, `lib/realtime.ts`,
+`hooks/useDashboard.ts`, `types/api.ts`, `utils/thresholds.ts`, plus `SensorCards`,
+`ValvePanel`, `SettingsDrawer`. Lihat [`TASKS.md`](TASKS.md) M3.4.
 
 ### 7.1 Cara frontend mengambil data
 
@@ -619,6 +683,27 @@ server: {
 Build statis (`npm run build` → `dist/`) disajikan Nginx di container `web`. `nginx.conf`
 mem-proxy `/api` dan `/ws` ke service `api:3000`, sehingga dashboard dan API berada di satu
 origin (`https://iqbalaja.my.id`) dan CORS tidak diperlukan.
+
+Berkas yang disiapkan M3 LANGKAH 0:
+
+| Berkas | Isi |
+|---|---|
+| `apps/web/Dockerfile` | multi-stage `node:24-alpine` → `nginx:1.29-alpine`, `npm ci` + `npm run build` |
+| `apps/web/nginx/default.conf.template` | SPA fallback, cache aset ber-hash, proxy `/api/` (timeout 90 s) dan `/ws/` (upgrade + timeout 1 jam); di-`envsubst` saat start |
+
+`/api/` diberi `proxy_read_timeout 90s` karena `PUT /api/config` menunggu ACK
+alat (≤30 detik) dan `POST /api/valve` menunggu ACK ≤10 detik; default 60 detik
+cukup, tetapi margin ini mencegah request terpotong saat broker sibuk.
+
+Nama service `api` di-resolve **saat Nginx start**, bukan per request. Karena
+itu `web` harus berada di **network user-defined** yang sama dengan `api`
+(otomatis lewat `docker-compose.yml`) dan container `api` harus sudah ada.
+Bila `api` dibuat ulang sendirian, IP lama tertahan sampai `web` di-restart —
+jalankan `docker compose --profile app up -d --build`, bukan `restart api`.
+Alasan tidak memakai `resolver` + variabel: podman (yang dipakai sebagai
+`docker` di mesin pengembangan ini) tidak menjawab query DNS `resolver` untuk
+alias service, sehingga proxy akan 502 walau `getent`/`/etc/hosts` benar.
+
 
 > `CORS_ORIGIN` di `.env` tetap diisi untuk berjaga-jaga bila frontend dijalankan dari origin
 > lain (mis. `vite dev` di port 5173 saat backend di VPS).

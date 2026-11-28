@@ -752,40 +752,123 @@ Aturan:
 > | Kontrol katup | tidak ada | ada (M3.3) |
 > | Panel pengaturan | read-only | form tulis (M3.2/M3.5) |
 >
-> Yang dihapus: `src/services/*` (termasuk `mqttTelemetrySource` — kredensial broker di bundle),
-> `utils/cycle.ts`, `StateMachinePanel.tsx`. Keputusan lengkap di `CONVENTIONS.md` §10.
+> **LANGKAH 0 selesai 28 Nov 2026.** Frontend disalin ke `apps/web`; yang dihapus:
+> `src/services/*` (5 file — `mqttTelemetrySource` membawa kredensial broker ke bundle),
+> `src/utils/cycle.ts`, `src/components/StateMachinePanel.tsx`, `.env` contoh lama,
+> serta `config.ts` dan `useFermentationTelemetry.ts` (keduanya bergantung pada
+> lapisan data lama). Yang dipertahankan: `src/index.css` (token dark/copper),
+> `ui/Led`, `ui/Icon`, `Skeletons`, `ConnectionBadge`, dan kerangka visual
+> `TelemetryChart`/`DataTable`. Dependensi `mqtt` diganti `socket.io-client`.
+> Sisa komponen lapisan data baru dikerjakan di M3.4.
 >
 > **Blocker backend yang ditemukan:** `mqtt.service.ts` belum subscribe `config/ack` maupun
 > `command/ack`, dan `parseTopic()` menolak topik 3 level. Tanpa perbaikan ini `PUT /api/config`
-> akan selamanya `pending`. Wajib dikerjakan di M3.2 sebelum endpoint config.
+> akan selamanya `pending`. **Diperbaiki di M3.2** (lihat catatan di bawah).
 
 ### M3.1 WebSocket
-- [ ] Gateway `/ws`
-- [ ] Broadcast `reading.created`
-- [ ] Broadcast `device.status`, `valve.changed`, `config.updated`, `command.updated`
+- [x] Gateway `/ws`
+- [x] Broadcast `reading.created`
+- [x] Broadcast `device.status`, `valve.changed`, `config.updated`, `command.updated`
 
 **AC:** event sampai ke klien < 1 detik setelah ingest.
 
+> **Lulus 28 Nov 2026 19:47 WIB** — `python3 tools/verify-m3-realtime.py` **29/29 OK**
+> (jalur palsu) dan `python3 tools/verify-m3-device.py` **8/8 OK** (alat nyata).
+>
+> | Uji | Hasil |
+> |---|---|
+> | `reading.created` dari mosquitto_pub → klien WS | **0,14 s** (AC < 1 s) |
+> | Bentuk payload | `ReadingPoint` backend (`recorded_at`/`sensors`/`raw`/`valve`/`health`), tanpa `dev_id`/`ts`/`tmp` |
+> | `null` tetap `null` | `aux_v0: null`, `ph: 4.6` — tidak diisi 0 |
+> | Dua suhu terpisah | `suhu_must_c` 27,5 ≠ `suhu_udara_c` 28,1 |
+> | `device.status` | teremit setelah telemetry (online + `last_seen_at`) |
+> | `command.updated` + `valve.changed` | keduanya tiba setelah `command/ack`; `valve.changed` membawa `from:"closed"→to:"open"` |
+> | Room per device | klien wajib `subscribe`; event hanya ke room `device:{id}` |
+>
+> Implementasi: `modules/realtime/realtime.gateway.ts` (`@WebSocketGateway({path:'/ws'})`),
+> modul `@Global()` agar mqtt/config/valve bisa emit tanpa impor silang.
+> State katup terakhir di-cache (`valve-state-cache.service.ts`) hanya untuk mengisi
+> `from` pada `valve.changed` — bukan menghitung ulang keputusan (CONVENTIONS §5).
+>
+> **Catatan klien uji:** engine.io v4 memisahkan paket dalam satu respons polling
+> dengan **0x1e**, bukan newline. Klien uji awal salah pisah sehingga event kedua
+> dalam payload yang sama hilang; setelah diperbaiki 6/6 kiriman berturut-turut
+> sampai. Ini pelajaran untuk implementasi `lib/realtime.ts` (M3.4) — pakai
+> `socket.io-client`, jangan parser manual.
+
 ### M3.2 Config sync
-- [ ] Subscribe `+/config/ack` & `+/command/ack` + `parseTopic` dukung topik 3 level (**blocker**)
-- [ ] `PUT /api/config` + validasi (cermin aturan firmware)
-- [ ] Naikkan `config_version`, set `config_status=pending`
-- [ ] Publish retained ke `config`
-- [ ] Terima `config/ack` → `applied`/`rejected` + alasan
-- [ ] Config tetap tersimpan saat device offline
+- [x] Subscribe `+/config/ack` & `+/command/ack` + `parseTopic` dukung topik 3 level (**blocker**)
+- [x] `PUT /api/config` + validasi (cermin aturan firmware)
+- [x] Naikkan `config_version`, set `config_status=pending`
+- [x] Publish retained ke `config`
+- [x] Terima `config/ack` → `applied`/`rejected` + alasan
+- [x] Config tetap tersimpan saat device offline
 
 **AC:** ubah ambang dari dashboard → alat pakai ≤ 30 detik; invalid ditolak backend (PRD FR-07).
 
+> **Lulus 28 Nov 2026 19:47 WIB.** **Blocker diperbaiki lebih dulu**:
+> `topics()` kini menyertakan `+/config/ack` dan `+/command/ack`, dan
+> `parseTopic()` mendukung channel dua level (`config/ack`, `command/ack`)
+> alih-alih memaksa `parts.length === prefix + 2`. Log startup membuktikan
+> kelima topik ter-subscribe `qos1`.
+>
+> | Uji | Hasil |
+> |---|---|
+> | `PUT /api/config` valid | 200 `status:"pending"`, `version` +1 |
+> | Publish retained | terbaca di `kopi/v1/fermenter-01/config` (tersimpan saat alat offline) |
+> | ACK versi aktif | `GET /api/config` → **applied** |
+> | ACK versi basi (v−5) | **diabaikan**, status tetap `applied` |
+> | **Alat nyata** `PUT` → ACK firmware | v50 **applied** dan `config.updated` sampai ke WS **< 30 s** |
+> | Tolak `open_threshold ≤ close_threshold` | 400, `details[0].field = valve.open_threshold` |
+> | Tolak `fallback_purge.duration_s > max_open_s` | 400 |
+> | Tolak `max_open_s < 10` | 400 (dan purge ikut dilaporkan) |
+> | Tolak `|V1-V2| < 0.05` | 400, field `calibration.ph.v2` |
+> | Tolak `ph_min ≥ ph_max` / `kelembaban_min ≥ max` | 400 |
+> | Tolak `rl_kohm = 0` | 400 |
+>
+> Validator (`modules/config/config-validator.ts`) **mencerminkan urutan dan batas
+> `configApplyJson` di `app-config.cpp`**, termasuk aturan yang tidak tertulis di
+> PRD (mis. `manual_override_max_min` 1..1440, `publish_interval_s` 2..3600,
+> `fallback_purge.duration_s ≤ interval_s`). Bila firmware berubah, file itu
+> wajib diperbarui bersamaan.
+>
+> Merge memakai semantik firmware: `undefined` diabaikan, **`null` dipertahankan**
+> (mis. `r0_kohm: null` mematikan otomasi alkohol). `schema`/`version` dari klien
+> diabaikan; version selalu dinaikkan backend.
+
 ### M3.3 Kontrol katup
-- [ ] `POST /api/valve` (`open|close|auto`)
-- [ ] Simpan pending command di memori (TTL 60 s)
-- [ ] Publish `command`
-- [ ] Terima `command/ack` → update status + broadcast
-- [ ] Timeout 10 s → `timeout`
-- [ ] Rate limit 1 perintah / 2 detik
-- [ ] Tolak saat device offline
+- [x] `POST /api/valve` (`open|close|auto`)
+- [x] Simpan pending command di memori (TTL 60 s)
+- [x] Publish `command`
+- [x] Terima `command/ack` → update status + broadcast
+- [x] Timeout 10 s → `timeout`
+- [x] Rate limit 1 perintah / 2 detik
+- [x] Tolak saat device offline
 
 **AC:** klik Buka → ACK → status berubah; tanpa ACK → timeout (PRD FR-06).
+
+> **Lulus 28 Nov 2026 19:47 WIB.**
+>
+> | Uji | Hasil |
+> |---|---|
+> | Payload publish | `{schema, command_id, type, issued_at, expires_at, params{duration_s}}`; `expires_at − issued_at` **60 s** |
+> | ACK palsu | HTTP **200** `applied`, `valve_state:"open"` |
+> | **Alat nyata** `open` durasi 20 s | ACK asli `applied`; telemetry berikutnya **`{"state":"open","mode":"manual"}`** — relay benar-benar bergerak |
+> | **Alat nyata** `auto` | ACK `applied`, mode kembali `auto` |
+> | Tanpa ACK | 504 `COMMAND_TIMEOUT` setelah **10 s**; event `command.updated` status `timeout` |
+> | Perintah kedua < 2 s | 429 `RATE_LIMITED` |
+> | Alat offline | 409 `DEVICE_OFFLINE`, **tanpa publish** |
+> | `action` tak dikenal | 400 `VALIDATION_ERROR` |
+> | Telemetry setelah config+command | `seq` terus naik (20870 → 20871) — tidak ada record hilang |
+>
+> `POST /api/valve` mengembalikan **200**, bukan 201: perintah tidak membuat
+> resource baru. Pending command in-memory tanpa tabel (PRD §11.2), TTL 60 s,
+> timer `unref()` agar tidak menahan proses saat shutdown.
+>
+> **Temuan operasional:** membuka `tools/serial-monitor.py` **me-reset board**
+> (DTR/RTS). Saat uji katup nyata, alat sempat offline 60 s dan dua pemeriksaan
+> gagal — penyebabnya reset serial, bukan bug backend. Uji ulang tanpa menyentuh
+> serial → 8/8 OK. Untuk uji end-to-end, jangan buka serial monitor bersamaan.
 
 ### M3.4 Dashboard
 - [ ] Header + badge online/offline + "data terakhir X detik"

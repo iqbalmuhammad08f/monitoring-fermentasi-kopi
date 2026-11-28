@@ -12,12 +12,12 @@ Sistem monitoring fermentasi kopi berbasis ESP32. Alat membaca lima besaran (suh
 > ber-autentikasi (ACL per device). Bukti uji ada di [`docs/TASKS.md`](docs/TASKS.md)
 > (M2.1–M2.5).
 >
-> **M3 (berjalan):** WebSocket `/ws`, `POST /api/valve`, `PUT /api/config`, dan
-> dashboard di `apps/web`. `apps/web` sudah **tidak kosong** — berisi frontend
-> React 19 + Vite 8 + Tailwind 4 yang sedang dirombak agar cocok dengan kontrak
-> backend (5 sensor, `mg/L`, panel katup AUTO/MANUAL). Frontend **tidak** bicara
-> langsung ke MQTT; semua data lewat REST + WebSocket backend
-> (lihat `CONVENTIONS.md` §10).
+> **M3 (CHECKPOINT A lulus 28 Nov 2026):** WebSocket `/ws`, `POST /api/valve`,
+> `PUT /api/config`, dan ingest `config/ack` + `command/ack` sudah berjalan dan
+> teruji dengan alat nyata. `apps/web` sudah berisi frontend React 19 + Vite 8 +
+> Tailwind 4 yang sedang dirombak agar cocok dengan kontrak backend (5 sensor,
+> `mg/L`, panel katup AUTO/MANUAL). Frontend **tidak** bicara langsung ke MQTT;
+> semua data lewat REST + WebSocket backend (lihat `CONVENTIONS.md` §10).
 >
 > **Infrastruktur:** VPS `104.234.177.60` + domain **`iqbalaja.my.id`** sudah
 > tersedia. DNS `@`, `www`, `mqtt` mengarah ke VPS. Rencana MQTT produksi: TLS 8883
@@ -187,6 +187,12 @@ Cek cepat:
 curl -s localhost:3000/api/health | jq
 curl -s localhost:3000/api/overview | jq '.device'
 curl -s 'localhost:3000/api/readings?interval=5m' | jq '.count'
+
+# M3: config + kontrol katup (menunggu ACK alat, timeout 10 detik)
+curl -s -X PUT localhost:3000/api/config -H 'Content-Type: application/json' \
+  -d '{"valve":{"close_threshold":0.55}}' | jq '{version, status}'
+curl -s -X POST localhost:3000/api/valve -H 'Content-Type: application/json' \
+  -d '{"action":"open","duration_s":20}' | jq '{command_id, status, valve_state}'
 ```
 
 Ingest berjalan otomatis: backend subscribe `kopi/v1/+/telemetry`, `+/event`,
@@ -198,11 +204,16 @@ menjalankan lengkap, migrasi, seed, dan cek database ada di
 Verifikasi:
 
 ```bash
-python3 tools/verify-m2-ingest.py
-python3 tools/verify-m2-broker.py
+python3 tools/verify-m2-ingest.py       # dedupe, invalid payload, LWT
+python3 tools/verify-m2-broker.py       # ACL per device
+python3 tools/verify-m3-realtime.py     # WS, config sync, katup (ACK palsu)
+python3 tools/verify-m3-device.py       # config + katup dengan ALAT NYATA
 ```
 
-> **Frontend (M3) sedang dikerjakan.** `apps/web` sudah berisi kode frontend React,
+> `verify-m3-device.py` memerlukan alat online dan **tidak boleh** dijalankan
+> bersamaan dengan serial monitor — `tools/serial-monitor.py` me-reset board.
+
+> **Frontend (M3.4) sedang dikerjakan.** `apps/web` sudah berisi kode frontend React,
 > tetapi lapisan datanya masih memakai kontrak perangkat lain dan sedang dirombak
 > ke `/api/overview` + `/api/readings` + WebSocket `/ws`. Lihat `docs/TASKS.md` M3.
 

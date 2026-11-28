@@ -1,19 +1,32 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { connect, type IClientOptions, type MqttClient } from 'mqtt';
+import { DomainEventsService } from '../../common/events/domain-events.service';
 import { MqttIngestService } from './mqtt-ingest.service';
 import { IngestMetricsService } from './ingest-metrics.service';
 
 export type MqttConnectionState = 'connecting' | 'connected' | 'disconnected' | 'disabled';
 
-interface ParsedTopic {
+export type MqttChannel =
+  | 'telemetry'
+  | 'event'
+  | 'status'
+  | 'config-ack'
+  | 'command-ack'
+  | 'other';
+
+export interface ParsedTopic {
   deviceId: string;
-  channel: 'telemetry' | 'event' | 'status' | 'other';
+  channel: MqttChannel;
 }
 
 /**
  * Koneksi MQTT tunggal ke broker. Semua penanganan pesan didelegasikan ke
- * MqttIngestService; kelas ini hanya soal transport, reconnect, dan metrik.
+ * MqttIngestService; kelas ini hanya soal transport, reconnect, publish
+ * config/command, dan metrik.
+ *
+ * Publish config/command diekspos lewat DomainEventsService (bukan impor
+ * langsung modul config/valve) untuk menghindari siklus dependensi.
  */
 @Injectable()
 export class MqttService implements OnModuleInit, OnModuleDestroy {
@@ -27,6 +40,7 @@ export class MqttService implements OnModuleInit, OnModuleDestroy {
   constructor(
     config: ConfigService,
     private readonly ingest: MqttIngestService,
+    private readonly events: DomainEventsService,
     private readonly metrics: IngestMetricsService,
   ) {
     this.url = config.get<string>('MQTT_URL') ?? 'mqtt://localhost:1883';
@@ -45,6 +59,9 @@ export class MqttService implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleInit(): void {
+    this.events.setConfigPublisher((deviceId, payload) => this.publishConfig(deviceId, payload));
+    this.events.setCommandPublisher((deviceId, payload) => this.publishCommand(deviceId, payload));
+
     const enabled = (process.env.MQTT_ENABLED ?? 'true').toLowerCase() !== 'false';
     if (!enabled) {
       this.logger.warn('MQTT dimatikan lewat MQTT_ENABLED=false');
@@ -64,8 +81,47 @@ export class MqttService implements OnModuleInit, OnModuleDestroy {
     return { state: this.state, url: safeUrl(this.url), topics: this.topics() };
   }
 
+  isConnected(): boolean {
+    return this.state === 'connected';
+  }
+
+  /**
+   * Publish config RETAINED ke `kopi/v1/{device_id}/config` (PRD §12.4).
+   * Broker menyimpan pesan retained, sehingga alat yang sedang offline
+   * menerimanya saat reconnect — config tidak hilang (M3.2).
+   */
+  publishConfig(deviceId: string, payload: unknown): boolean {
+    return this.publish(`${this.prefix}/${deviceId}/config`, payload, true);
+  }
+
+  /** Publish command (non-retained) ke `kopi/v1/{device_id}/command` (PRD §12.3). */
+  publishCommand(deviceId: string, payload: unknown): boolean {
+    return this.publish(`${this.prefix}/${deviceId}/command`, payload, false);
+  }
+
+  private publish(topic: string, payload: unknown, retain: boolean): boolean {
+    if (!this.client || this.state !== 'connected') {
+      this.logger.warn(`Publish ${topic} gagal: broker belum terhubung (${this.state})`);
+      return false;
+    }
+    const body = JSON.stringify(payload);
+    this.client.publish(topic, body, { qos: 1, retain }, (error) => {
+      if (error) {
+        this.metrics.markError(`publish ${topic}: ${error.message}`);
+        this.logger.error(`Gagal publish ${topic}: ${error.message}`);
+      }
+    });
+    return true;
+  }
+
   private topics(): string[] {
-    return [`${this.prefix}/+/telemetry`, `${this.prefix}/+/event`, `${this.prefix}/+/status`];
+    return [
+      `${this.prefix}/+/telemetry`,
+      `${this.prefix}/+/event`,
+      `${this.prefix}/+/status`,
+      `${this.prefix}/+/config/ack`,
+      `${this.prefix}/+/command/ack`,
+    ];
   }
 
   private connect(): void {
@@ -115,7 +171,7 @@ export class MqttService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    // Payload maksimum 4 KB (CONVENTIONS §7). Lebbih besar = bukan telemetry.
+    // Payload maksimum 4 KB (CONVENTIONS §7). Lebih besar = bukan pesan sah.
     if (payload.length > 4096) {
       this.metrics.increment('invalid_payload');
       this.metrics.markError(`payload ${payload.length} byte melebihi 4 KB (${topic})`);
@@ -136,6 +192,12 @@ export class MqttService implements OnModuleInit, OnModuleDestroy {
         case 'status':
           await this.ingest.handleStatus(text, parsed.deviceId);
           break;
+        case 'config-ack':
+          await this.ingest.handleConfigAck(text, parsed.deviceId);
+          break;
+        case 'command-ack':
+          await this.ingest.handleCommandAck(text, parsed.deviceId);
+          break;
         default:
           this.logger.debug(`Topik belum ditangani: ${topic}`);
       }
@@ -146,18 +208,38 @@ export class MqttService implements OnModuleInit, OnModuleDestroy {
   }
 }
 
+/**
+ * Pisahkan topik menjadi `{device_id, channel}`.
+ *
+ * Mendukung channel satu level (`telemetry`, `event`, `status`) DAN dua level
+ * (`config/ack`, `command/ack`). Blocker M3.2: versi lama memaksa panjang topik
+ * `prefix + 2` sehingga ACK 3 level selalu ditolak dan config selamanya pending.
+ */
 export function parseTopic(topic: string, prefix: string): ParsedTopic | null {
   const parts = topic.split('/');
   const expectedPrefix = prefix.split('/');
-  if (parts.length !== expectedPrefix.length + 2) return null;
+  if (parts.length < expectedPrefix.length + 2) return null;
   if (expectedPrefix.some((segment, i) => segment !== parts[i])) return null;
 
   const deviceId = parts[expectedPrefix.length];
-  const channel = parts[expectedPrefix.length + 1];
-  if (!deviceId || !channel || channel.includes('+') || channel.includes('#')) return null;
+  if (!deviceId || deviceId.includes('+') || deviceId.includes('#')) return null;
 
-  const known = channel === 'telemetry' || channel === 'event' || channel === 'status';
-  return { deviceId, channel: known ? channel : 'other' };
+  const rest = parts.slice(expectedPrefix.length + 1);
+  if (rest.some((segment) => segment.length === 0 || segment.includes('+') || segment.includes('#'))) {
+    return null;
+  }
+
+  let channel: MqttChannel = 'other';
+  if (rest.length === 1) {
+    if (rest[0] === 'telemetry') channel = 'telemetry';
+    else if (rest[0] === 'event') channel = 'event';
+    else if (rest[0] === 'status') channel = 'status';
+  } else if (rest.length === 2) {
+    if (rest[0] === 'config' && rest[1] === 'ack') channel = 'config-ack';
+    else if (rest[0] === 'command' && rest[1] === 'ack') channel = 'command-ack';
+  }
+
+  return { deviceId, channel };
 }
 
 function emptyToUndefined(value: string | undefined): string | undefined {

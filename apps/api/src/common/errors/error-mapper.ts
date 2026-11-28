@@ -1,6 +1,6 @@
 import type { HttpException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { ApiErrorCode, type ApiErrorBody } from './api-error';
+import { ApiErrorCode, type ApiErrorBody, type ApiErrorDetail } from './api-error';
 
 /** Peta status HTTP → kode error sesuai CONVENTIONS §4. */
 const CODE_BY_STATUS: Record<number, ApiErrorCode> = {
@@ -57,7 +57,28 @@ export function toErrorBody(exception: unknown): { status: number; body: ApiErro
       };
     }
 
-    const payload = response as { message?: string | string[]; error?: string; code?: ApiErrorCode };
+    const payload = response as {
+      message?: string | string[];
+      error?: string;
+      code?: ApiErrorCode;
+      details?: ApiErrorDetail[];
+    };
+
+    // `ApiException` membawa details terstruktur; class-validator hanya pesan
+    // string yang perlu dipecah menjadi {field, issue}.
+    if (Array.isArray(payload.details)) {
+      return {
+        status,
+        body: {
+          error: {
+            code: payload.code ?? codeForStatus(status),
+            message: typeof payload.message === 'string' ? payload.message : exception.message,
+            details: payload.details,
+          },
+        },
+      };
+    }
+
     const rawDetails = Array.isArray(payload.message)
       ? payload.message
       : typeof payload.message === 'string' && payload.message !== exception.message

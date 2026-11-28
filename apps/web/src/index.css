@@ -1,0 +1,156 @@
+@import 'tailwindcss';
+
+@theme {
+  /* ——— Surface layering: neutral-cool tonal depth ——— */
+  --color-canvas: #0c0d0f;
+  --color-surface: #14161a;
+  --color-elevated: #1c1f24;
+  --color-raised: #23262c;
+  --color-line: #26292f;
+  --color-line-strong: #31353d;
+
+  /* ——— Ink (bukan putih/hitam murni) ——— */
+  --color-ink: #e8eaed;
+  --color-dim: #9aa1a9;
+  --color-faint: #666d75;
+
+  /* ——— Aksen brand tunggal: roasted copper ——— */
+  --color-copper: #c97b4a;
+  --color-copper-bright: #e0a175;
+  --color-copper-deep: #8a4f2b;
+
+  /* ——— Semantik: murni untuk status ——— */
+  --color-ok: #4cbb79;
+  --color-warn: #e2a03f;
+  --color-danger: #e05252;
+  --color-info: #7fa7c9;
+
+  --font-sans:
+    'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono:
+    'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-canvas font-sans text-ink antialiased;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+
+  * {
+    @apply border-line;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--color-copper) 35%, transparent);
+  }
+
+  *:focus-visible {
+    outline: 1px solid var(--color-copper);
+    outline-offset: 1px;
+    border-radius: 1px;
+  }
+}
+
+/* Permukaan instrumen: sudut 2px, border 1px */
+@utility surface {
+  border-radius: 2px;
+  border: 1px solid var(--color-line);
+  background: var(--color-surface);
+}
+
+@utility elevated {
+  border-radius: 2px;
+  border: 1px solid var(--color-line);
+  background: var(--color-elevated);
+}
+
+/* Label teknis: mono, 10px, uppercase, tracking lebar */
+@utility label-uppercase {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-dim);
+}
+
+/* LED mikro 6px persegi — indikator status presisi */
+@utility led {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  flex-shrink: 0;
+}
+
+/* Chip status kotak: LED + teks mono uppercase */
+@utility chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--color-line);
+  border-radius: 2px;
+  background: var(--color-elevated);
+  padding: 1px 6px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* Scrollbar tipis khas konsol */
+@utility scrollbar-slim {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@utility animate-pulse-dot {
+  animation: pulse-dot 1.6s ease-in-out infinite;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@utility skeleton {
+  border-radius: 1px;
+  background: linear-gradient(
+    100deg,
+    var(--color-elevated) 40%,
+    var(--color-raised) 50%,
+    var(--color-elevated) 60%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.6s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse-dot,
+  .skeleton {
+    animation: none;
+  }
+}
