@@ -511,13 +511,41 @@ Aturan:
 > nilai status tidak bisa diisi string bebas). Dicatat di CONVENTIONS §10.
 
 ### M2.3 Ingest MQTT
-- [ ] Subscribe `kopi/v1/+/telemetry`, `event`, `status`
-- [ ] Validasi skema payload (tolak invalid, hitung metrik)
-- [ ] Dedupe `(device_id, msg_id)`
-- [ ] Simpan reading; update `last_seen_at` + `status`
-- [ ] LWT `offline` → update status
+- [x] Subscribe `kopi/v1/+/telemetry`, `event`, `status`
+- [x] Validasi skema payload (tolak invalid, hitung metrik)
+- [x] Dedupe `(device_id, msg_id)`
+- [x] Simpan reading; update `last_seen_at` + `status`
+- [x] LWT `offline` → update status
 
 **AC:** 100 pesan duplikat → tepat 100 baris unik (PRD §15.2).
+
+> **Lulus 28 Nov 2026 14:46 WIB.** Dibuktikan dengan skrip yang bisa diulang:
+> `python3 tools/verify-m2-ingest.py` (semua 7 pemeriksaan OK).
+>
+> | Uji | Hasil |
+> |---|---|
+> | Subscribe | `kopi/v1/+/telemetry(qos1)`, `kopi/v1/+/event(qos1)`, `kopi/v1/+/status(qos1)` |
+> | Telemetry nyata (payload §6 brief) | tersimpan lengkap: `seq=14720`, `ph=4.68`, `ethanol_mg_l=0.33`, `aux_v1=0.6`, `rssi=-78`, `buffer_pending=1` |
+> | Dedupe: 100 unik × 2 kiriman, urutan acak | **100 baris, 100 distinct** `msg_id`; metrik `telemetry_duplicate=100` |
+> | Payload invalid (JSON rusak, tanpa `msg_id`, `schema:2`, `device_id` beda topik) | 4 ditolak, `invalid_payload` naik tepat 4, tidak ada baris masuk |
+> | Semua sensor `null` | tersimpan sebagai SQL `NULL` (bukan 0), `buffered=true` |
+> | Event `boot` dengan `at:null` | diterima; heartbeat & `valve.changed` diterima; tipe tak dikenal ditolak |
+> | LWT `offline` | `devices.status` → `offline`; `last_seen_at` **tidak** diubah (tetap waktu data terakhir) |
+> | `status online` | `devices.status` → `online` |
+> | Record replay `recorded_at` kemarin | tersimpan dengan `received_at` sekarang, `last_seen_at` **tidak mundur** |
+> | Field ekstra di luar PRD (`seq`, `firmware`, `health.dropped_records`, `config_version`, `sensor_ok`) | ditoleransi, tidak ditolak |
+>
+> Catatan yang ditemukan saat uji:
+> - Retained `status` lama di broker ternyata teks polos `offline` (bukan JSON).
+>   Ingest menerima bentuk legacy `online`/`offline` **dan** bentuk JSON
+>   `{"status":...}`. Ini artefak M1, bukan kontrak baru.
+> - `device_id` pada payload `status` dibuat opsional karena identitas sudah ada
+>   di topik; bila ada, harus sama dengan topik.
+> - `last_seen_at` diisi `received_at` (waktu server), bukan `recorded_at`.
+>   Replay record lama membuktikan device hidup sekarang; memakai `recorded_at`
+>   akan menampilkan device "offline" padahal baru saja mengirim 100 record.
+> - Metrik ingest tersedia di `GET /api/health` (`ingest.*`), in-memory dan
+>   hilang saat restart — tidak ada tabel metrik (PRD §11.2).
 
 ### M2.4 REST
 - [ ] `GET /api/overview`
