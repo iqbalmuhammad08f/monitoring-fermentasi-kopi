@@ -55,7 +55,7 @@ export default function App() {
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
-      <main className="mx-auto max-w-[1440px] px-4 py-3">
+      <main className="mx-auto max-w-[1440px] px-4 pt-3 pb-5">
         {dashboard.error && (
           <div
             className="mb-3 flex flex-wrap items-center gap-3 border border-danger/40 bg-danger/10 px-3 py-2"
@@ -193,17 +193,6 @@ export default function App() {
           </div>
         )}
       </main>
-
-      <footer className="mx-auto max-w-[1440px] px-4 pb-4">
-        <p className="border-t border-line pt-2.5 text-center font-mono text-[9px] uppercase tracking-wider text-faint">
-          1 SAMPEL / 10 S · REACT + RECHARTS + SOCKET.IO ·{' '}
-          {dashboard.realtimeState === 'live'
-            ? 'LIVE'
-            : dashboard.realtimeState === 'polling'
-              ? 'POLLING 10 S'
-              : 'MENYAMBUNG'}
-        </p>
-      </footer>
 
       <SettingsDrawer
         open={settingsOpen}

@@ -717,14 +717,13 @@ Frontend **tidak** terhubung ke broker MQTT. Semua data lewat backend:
 | Simpan pengaturan | `PUT /api/config` |
 
 Fallback: bila WebSocket gagal reconnect 3×, frontend polling `/api/overview` tiap 10 detik
-(PRD §12.6). Saat fallback aktif, badge header berubah menjadi `POLL 10S` dan footer
-menampilkan `POLLING 10 S`.
+(PRD §12.6). Saat fallback aktif, badge header berubah menjadi `POLL 10S`.
 
 Cek cepat setelah `npm run dev`:
 
 | Yang diperiksa | Tanda benar |
 |---|---|
-| WebSocket | badge header `LIVE`, footer `· LIVE` |
+| WebSocket | badge header `LIVE` |
 | Data alat masuk | kartu sensor terisi, "data terakhir N detik" berdetak |
 | Gap sensor | kartu menampilkan `--` + "sensor tidak terbaca" (bukan 0) |
 | Config | ubah nilai di drawer → `Config vN diterapkan alat.` |
@@ -786,7 +785,7 @@ Produksi **tidak** memakai `vite dev` atau Nginx port 8080 langsung. Stack lengk
 
 ```sh
 # di laptop: push ke VPS (bare repo + hook, lihat docs/DEPLOY.md §3)
-git push vps main
+git push vps master:main
 ```
 
 Setelah push, hook menjalankan `docker compose -f docker-compose.yml -f docker-compose.prod.yml

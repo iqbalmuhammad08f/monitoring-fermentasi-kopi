@@ -52,26 +52,14 @@ export function Header({
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-canvas">
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-5 gap-y-1.5 px-4 py-2.5">
-        <div className="flex min-w-0 flex-col">
-          <div className="flex items-baseline gap-3">
-            {/*
-              Brand statis, BUKAN device.name. Nama device ("Fermenter 01")
-              adalah identitas alat dan bisa berganti bila ada unit kedua;
-              judul dashboard harus tetap sama. Nama + lokasi pindah ke
-              subjudul agar tidak tercampur dengan brand.
-            */}
-            <h1 className="whitespace-nowrap font-serif text-[19px] italic leading-none text-ink">
-              Fermenter Kopi
-            </h1>
-            <span className="hidden font-mono text-[9px] uppercase tracking-wider text-faint md:inline">
-              {device?.name ?? 'IoT Telemetry Console'}
-              {device?.location ? ` · ${device.location}` : ''}
-            </span>
-          </div>
-          <span className="mt-1 font-mono text-[9px] uppercase tracking-wider text-faint">
-            {device?.device_id ?? '—'} · FW {device?.firmware_version ?? '—'}
-          </span>
-        </div>
+        {/*
+          Header hanya memuat brand. Nama/lokasi device dan device_id/FW
+          sengaja tidak ditampilkan lagi: keduanya sudah ada di panel
+          Spesifikasi Alat, dan judul dua baris hanya menambah tinggi header.
+        */}
+        <h1 className="whitespace-nowrap font-serif text-[19px] italic leading-none text-ink">
+          Fermenter Kopi
+        </h1>
 
         <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1.5 font-mono text-[10px] uppercase tracking-wider">
           <span className={`chip ${online ? 'border-ok/40 text-ok' : 'border-danger/40 text-danger'}`}>

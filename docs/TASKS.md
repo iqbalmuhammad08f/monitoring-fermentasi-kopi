@@ -518,6 +518,54 @@ Aturan:
 > selesai dalam **4,7–5,2 ms** (sebelumnya berpotensi 41 ms dengan interrupt
 > mati) dan dilaporkan sebagai `PIN MENGGANTUNG`.
 >
+> **Koreksi 29 Nov 2026 — bug klasifikasi bit.** Driver sendiri ternyata
+> **selalu membaca semua bit sebagai `1`**. Kode lama menunggu transisi ke
+> HIGH lalu memakai durasi tunggu itu sebagai "lebar HIGH"; padahal durasi itu
+> adalah lebar LOW (~50 us). Karena ambangnya `> 45 us`, setiap bit lolos dan
+> raw selalu `FF FF FF FF FF` → `pinFloating` muncul meski sensor sehat.
+> Gejalanya persis yang dilaporkan pemilik: library DHT 1.4.7 membaca sensor
+> yang sama dengan benar, driver ini tidak.
+>
+> Perbaikan: ukur lebar LOW **dan** HIGH tiap bit, lalu pilih bit `1` bila
+> `HIGH > LOW` (logika yang sama dengan library DHT); timeout 1 ms per pulsa;
+> jeda 55 us setelah melepas start; `delay(1)` sebelum start.
+>
+> **Diagnosis "kabel/pull-up" di atas karena itu tidak valid.** Periksa ulang
+> setelah driver baru dipasang; kalau masih `pinFloating`, baru curigai wiring.
+>
+> **Temuan kedua setelah firmware produksi di-upload.** Di `cek-sensor` DHT22
+> terbaca 100%, tetapi di `monitoring-kopi` ~50% frame gagal
+> (`5 OK / 4 gagal` dalam 45 s). Penyebabnya bukan wiring dan bukan driver:
+> task sensor berbagi core 0 dengan WiFi/TLS/MQTT, sehingga preemption di
+> tengah bit-banging menggeser tepi pulsa. `cek-sensor` tanpa WiFi karena itu
+> lolos.
+>
+> Perbaikan: `portENTER_CRITICAL` **hanya selama frame 40 bit**, dengan
+> anggaran sisa per tunggu <=12 ms (terukur 5,5–6,4 ms). Ini berbeda dari
+> library DHT yang mengunci 41 x 1 ms sambil memanggil `digitalRead()` per
+> iterasi (sumber INT_WDT). Log kegagalan juga diperbaiki: sebelumnya hanya
+> "gagal", sekarang menyertakan `bit=`, `TIMEOUT`/`CKSUM SALAH`/`PIN
+> MENGGANTUNG`, dan raw 5 byte.
+>
+> **Detail penting:** `digitalRead()` di core ESP32 Arduino berada di
+> **flash**, bukan IRAM (terverifikasi: `__digitalRead` di `0x400e3bb0`,
+> sedangkan `.iram0.text` hanya 0x40080404–0x40095b27). Memanggilnya di dalam
+> critical section berbahaya karena tulis NVS dari core lain mematikan cache
+> flash. Karena itu `waitLevel()`/`readFrame()` dibuat `IRAM_ATTR` +
+> `noinline` dan membaca register `GPIO_IN_REG`/`GPIO_IN1_REG` langsung.
+> Disassembly mengonfirmasi semua target `call8` di dalam kunci berada di
+> IRAM (hanya `esp_timer_get_time`, `memset`, dan `xPortEnterCriticalTimeout`
+> yang juga di IRAM).
+>
+> Verifikasi host: model dengan jendela buta interrupt 45 us/ms + burst
+> 120–240 us memberi **0/2000 frame benar tanpa kunci** dan **2000/2000 dengan
+> kunci**, durasi maksimum 6,4 ms. Regresi 2.000 pola acak dengan driver
+> berbasis register juga 100% benar.
+>
+> **Perlu konfirmasi lapangan:** jalankan 2–3 menit setelah upload; `[DHT22]`
+> tidak boleh lagi mencetak `gagal`, dan `suhu_udara_c`/`kelembaban_pct` harus
+> terisi di dashboard.
+>
 > **Catatan metodologi:** `tools/serial-monitor.py` menarik DTR/RTS sehingga
 > **me-reset board setiap dibuka**. Semua pengamatan "reboot" sebelum
 > `--no-reset` ditambahkan karena itu. Opsi baru:
@@ -985,7 +1033,7 @@ Aturan:
 > | Konfirmasi katup | dialog "Buka katup sekarang?" sebelum kirim |
 > | Drawer | kalibrasi pH 2 titik + `ph_v` live + pH hitung, MQ-3 (R0/RL/Vcc + `mq3_v` live), 9 ambang, 7 parameter katup + purge |
 > | Riwayat | tabel 5 kolom sensor + katup + buffered, **tanpa tombol CSV** (PRD §3.2) |
-> | Footer | "1 SAMPEL / 10 S" (bukan 300 S) |
+> | Footer | "1 SAMPEL / 10 S" (bukan 300 S) — **dihapus 30 Nov 2026**, lihat `CONVENTIONS.md` |
 > | Fallback polling | WS diblokir → badge `POLL 10S`, data tetap segar, grafik tetap tampil |
 > | Alat offline | tombol katup disabled + tooltip "Alat offline — perintah katup tidak dapat dikirim" |
 > | Mobile 430 px | tanpa overflow horizontal (`scrollWidth == clientWidth`) |
