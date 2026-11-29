@@ -409,7 +409,9 @@ void publishBootEventIfReady() {
   health.droppedRecords = g_buffer.dropped();
   health.publishFailures = g_publishFailures;
   health.deliveryRetries = g_deliveryRetries;
-  if (telemetryBuildBootEventJson(health, msg.payload, sizeof(msg.payload)) == 0) {
+  if (telemetryBuildBootEventJson(health, telemetryResetReason(),
+                                  telemetryResetReasonName(), msg.payload,
+                                  sizeof(msg.payload)) == 0) {
     return;
   }
   if (g_mqtt.publish(g_topicEvent, msg.payload, false)) {

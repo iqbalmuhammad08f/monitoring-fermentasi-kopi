@@ -465,6 +465,65 @@ Aturan:
 > `fail 0`, `retry 0`). Nilai ini **bukan** pengganti uji soak 24 jam — hanya
 > menunjukkan tidak ada kebocoran cepat setelah handshake TLS.
 >
+> **REGRESI KRITIS ditemukan 29 Nov 2026 — alat reboot sendiri 5x dalam 8 menit.**
+> Gejala di dashboard: badge OFFLINE berjam-jam padahal alat menyala. Diagnosis
+> awal sempat menebak masalah daya (`POWERON_RESET` terlihat), tetapi bukti
+> serial membantahnya:
+>
+> ```text
+> [HB] uptime 60 s | heap 114488 | buffer 1 | fail 0 | retry 0 | RSSI -68
+> [LOOP] gap maks 11.98 ms sejak boot
+> Guru Meditation Error: Core 0 panic'ed (Interrupt wdt timeout on CPU0)
+> Backtrace: 0x400e2311 0x400e23fd 0x400e25e0 0x400d9ec0 0x4008d795
+> rst:0xc (SW_CPU_RESET) -> [BOOT] reset terakhir: 5 (INT_WDT)
+> ```
+>
+> Backtrace di-decode dengan `addr2line` dari ELF yang identik:
+>
+> | Alamat | Fungsi |
+> |---|---|
+> | `0x400e2311` | `DHT::expectPulse(bool)` — DHT.cpp:386 |
+> | `0x400e23fd` | `DHT::read(bool)` — DHT.cpp:310 |
+> | `0x400e25e0` | `DHT::readHumidity(bool)` — DHT.cpp:154 |
+> | `0x400d9ec0` | `slowSensorTask()` — sensors.cpp:387 |
+>
+> **Penyebab:** library DHT 1.4.7 membungkus pembacaan 41 pulsa dengan
+> `InterruptLock` (= `noInterrupts()`) dan timeout 1 ms per pulsa. Dengan pin
+> DHT22 mengambang, interrupt CPU0 mati sampai ~41 ms sementara core 0 juga
+> menjalankan WiFi + TLS + MQTT. Kombinasi itu memicu interrupt watchdog.
+> Bukan masalah daya: heap stabil, gap loop 11,98 ms, dan reboot teratur.
+>
+> **Perbaikan yang diterapkan:**
+> 1. `dht22.h`/`dht22.cpp` — driver sendiri: **tanpa `noInterrupts()`**,
+>    memakai `esp_timer_get_time()`, total pembacaan dibatasi ~6 ms.
+> 2. Deteksi `pinFloating` bila 40 bit semuanya `1` (raw `FF FF FF FF FF`),
+>    supaya kabel putus tidak dilaporkan sebagai "checksum salah".
+> 3. `esp_reset_reason()` dicetak saat boot + dikirim di event boot; backend
+>    menaikkan level log ke WARN untuk selain POWERON.
+> 4. Perintah serial `DHTTEST` untuk menera driver tanpa menunggu siklus 2 s.
+>
+> **Bukti driver baru** (5 pembacaan berturut-turut dengan DHT22 yang sedang
+> tidak menjawab): selesai dalam **4.808–5.028 us**, `bit=40`, dan dilaporkan
+> `pinFloating` — sebelumnya library butuh hingga 41.000 us dengan interrupt
+> mati. Sensor tidak rusak karena software; data mentah `FF FF FF FF FF`
+> menunjukkan tidak ada jawaban dari sensor (kabel/pull-up).
+>
+> **Tindakan pemilik:** periksa kabel data DHT22 + pull-up 10 kΩ ke 3,3 V.
+> Selama sensor tidak menjawab, `suhu_udara_c`/`kelembaban_pct` bernilai `null`
+> (jujur), dan sensor lain tetap terkirim.
+>
+> **Hasil setelah perbaikan (29 Nov 2026):** sesi berjalan tanpa `INT_WDT`
+> sama sekali. Gap loop **11,01–11,07 ms** (0 iterasi > 20 ms), heap stabil
+> **114.452–114.728 B**, `fail 0`, `retry 0`. Pembacaan DHT22 yang gagal kini
+> selesai dalam **4,7–5,2 ms** (sebelumnya berpotensi 41 ms dengan interrupt
+> mati) dan dilaporkan sebagai `PIN MENGGANTUNG`.
+>
+> **Catatan metodologi:** `tools/serial-monitor.py` menarik DTR/RTS sehingga
+> **me-reset board setiap dibuka**. Semua pengamatan "reboot" sebelum
+> `--no-reset` ditambahkan karena itu. Opsi baru:
+> `python3 tools/serial-monitor.py 600 --no-reset`. Tanpa opsi ini, memantau
+> justru menghapus bukti crash dan memulai ulang uptime.
+>
 > `[~]` Uji 24 jam akan dijalankan bersamaan M4.2 (butuh alat menyala semalam).
 > Catatan: buffer RAM hilang saat reboot (PRD §13.4), jadi uji 24 jam harus
 > dilakukan tanpa re-flash.

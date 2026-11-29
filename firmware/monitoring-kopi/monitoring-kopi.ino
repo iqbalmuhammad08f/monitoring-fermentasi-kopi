@@ -20,6 +20,10 @@
 #include <esp_task_wdt.h>
 #include <math.h>
 
+#if defined(ESP32) || defined(ESP_PLATFORM)
+#include <esp_system.h>
+#endif
+
 #include "app-config.h"
 #include "console.h"
 #include "net.h"
@@ -296,6 +300,35 @@ void setup() {
   Serial.println();
   Serial.printf("=== MONITORING KOPI v%s — device %s ===\n", FIRMWARE_VERSION,
                 DEVICE_ID);
+
+  // -------------------------------------------------------------- sebab reset
+  // Dicetak SEBELUM inisialisasi apa pun: bila alat reboot sendiri di lapangan,
+  // baris ini yang membedakan daya vs software. Tanpa ini, diagnosis reboot
+  // hanya bisa menebak (pernah terjadi: status dashboard offline berjam-jam
+  // sementara penyebab sebenarnya brownout, bukan firmware).
+  //
+  // Arti nilai (esp_reset_reason):
+  //   POWERON_RESET (1) / BROWNOUT (15)  -> catu daya tidak stabil, periksa
+  //                                         adaptor, kabel, atau jumper 5 V
+  //   TASK_WDT (4) / INT_WDT (5)         -> loop/jaringan memblokir > 30 s
+  //   PANIC (3)                          -> exception software (bug)
+  //   SW_RESET (12) / DEEPSLEEP (8)      -> restart yang disengaja
+  const esp_reset_reason_t resetReason = esp_reset_reason();
+  const char* resetName = "TIDAK DIKETAHUI";
+  switch (resetReason) {
+    case ESP_RST_POWERON:   resetName = "POWERON (daya baru masuk)"; break;
+    case ESP_RST_BROWNOUT:  resetName = "BROWNOUT (tegangan drop!)"; break;
+    case ESP_RST_PANIC:     resetName = "PANIC (exception software)"; break;
+    case ESP_RST_INT_WDT:   resetName = "INT_WDT (interrupt macet)"; break;
+    case ESP_RST_TASK_WDT:  resetName = "TASK_WDT (loop > 30 s)"; break;
+    case ESP_RST_WDT:       resetName = "WDT lain"; break;
+    case ESP_RST_SW:        resetName = "SW_RESET (disengaja)"; break;
+    case ESP_RST_DEEPSLEEP: resetName = "DEEPSLEEP"; break;
+    case ESP_RST_EXT:       resetName = "EXT (pin reset)"; break;
+    default:                resetName = "TIDAK DIKETAHUI"; break;
+  }
+  Serial.printf("[BOOT] reset terakhir: %d (%s)\n", (int)resetReason, resetName);
+  telemetrySetResetReason((int)resetReason, resetName);
 
   configBegin();
   telemetryBegin();

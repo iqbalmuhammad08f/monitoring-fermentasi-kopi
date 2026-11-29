@@ -10,8 +10,9 @@
 
 #include <Adafruit_ADS1X15.h>
 #include <DallasTemperature.h>
-#include <DHT.h>
 #include <OneWire.h>
+
+#include "dht22.h"
 #include <Wire.h>
 #include <math.h>
 
@@ -39,7 +40,6 @@ constexpr float RH_MIN_PCT = 0.0f;
 constexpr float RH_MAX_PCT = 100.0f;
 
 Adafruit_ADS1115 g_ads;
-DHT g_dht(PIN_DHT22, DHT22);
 OneWire g_oneWire(PIN_DS18B20);
 DallasTemperature g_ds(&g_oneWire);
 
@@ -65,6 +65,10 @@ uint32_t g_dsRequestedMs = 0;
 // ---------------------------------------------------------------- DHT state
 uint32_t g_dhtLastAttemptMs = 0;
 bool g_dhtLastOk = false;
+// Diagnostik driver DHT22 sendiri: lama pembacaan & status pin mengambang.
+// Dipakai log serial supaya masalah kabel terlihat tanpa menebak.
+uint32_t g_dhtLastDurationUs = 0;
+bool g_dhtPinFloating = false;
 
 // ---------------------------------------------------------------- simulasi
 bool g_simEnabled = false;
@@ -322,7 +326,6 @@ void slowSensorTask(void* arg) {
   (void)arg;
   // ADS1115 juga di sini: konversi + re-init I2C tidak boleh di jalur loop.
   sensorsBeginAds();
-  g_dht.begin();
   g_ds.begin();
   g_ds.setWaitForConversion(false);
   {
@@ -384,10 +387,18 @@ void slowSensorTask(void* arg) {
   // -------------------------------------------------------------- DHT22
   if (nowMs - g_dhtLastAttemptMs >= SAMPLE_INTERVAL_MS) {
     g_dhtLastAttemptMs = nowMs;
-    const float rh = g_dht.readHumidity();
-    const float t = g_dht.readTemperature();
+    // Driver sendiri (dht22.cpp): TIDAK memanggil noInterrupts(), total
+    // pembacaan dibatasi ~6 ms. Library DHT 1.4.7 memakai InterruptLock dan
+    // timeout 41 x 1 ms yang memicu "Interrupt wdt timeout on CPU0" saat pin
+    // DHT22 mengambang (terbukti 29 Nov 2026, lihat docs/TASKS.md M1.8).
+    dht22::Reading r{};
+    const bool dhtOk = dht22::read(PIN_DHT22, &r);
+    const float rh = dhtOk ? r.humidityPct : NAN;
+    const float t = dhtOk ? r.temperatureC : NAN;
     const bool rhOk = isfinite(rh) && rh >= RH_MIN_PCT && rh <= RH_MAX_PCT;
     const bool tOk = isfinite(t) && t >= TEMP_MIN_C && t <= TEMP_MAX_C;
+    g_dhtLastDurationUs = r.durationUs;
+    g_dhtPinFloating = r.pinFloating;
 
     SensorSnapshot snap = sensorsSnapshot();
     if (rhOk && tOk) {
@@ -401,8 +412,9 @@ void slowSensorTask(void* arg) {
       if (snap.dhtFailStreak < 0xFFFF) snap.dhtFailStreak++;
       // Retry otomatis pada siklus >= 2 s berikutnya.
       if (snap.dhtFailStreak == 1 || (snap.dhtFailStreak % 30) == 0) {
-        Serial.printf("[DHT22] gagal %u x berturut (null), retry >= %u ms\n",
-                      snap.dhtFailStreak, DHT_RETRY_MS);
+        Serial.printf("[DHT22] gagal %u x berturut (null), %lu us%s, retry >= %u ms\n",
+                      snap.dhtFailStreak, (unsigned long)g_dhtLastDurationUs,
+                      g_dhtPinFloating ? " PIN MENGGANTUNG" : "", DHT_RETRY_MS);
       }
     }
     g_dhtLastOk = (rhOk && tOk);

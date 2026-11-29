@@ -13,6 +13,7 @@ Pemakaian:
     python3 tools/serial-monitor.py 60             # baca 60 detik
     printf 'STATUS\\n' | python3 tools/serial-monitor.py 15   # kirim perintah
     python3 tools/serial-monitor.py 20 /dev/ttyACM0
+    python3 tools/serial-monitor.py 600 --no-reset   # pantau tanpa reset
 
 Baris dari stdin dikirim satu per satu, 1 detik setelah baris sebelumnya.
 """
@@ -41,8 +42,13 @@ def reset_board(fd: int) -> None:
 
 
 def main() -> int:
-    duration = float(sys.argv[1]) if len(sys.argv) > 1 else 20.0
-    port = sys.argv[2] if len(sys.argv) > 2 else "/dev/ttyUSB0"
+    # --no-reset: JANGAN tarik DTR/RTS. Wajib untuk memantau alat yang sudah
+    # berjalan (soak test / memburu reboot): reset akan menghapus bukti crash
+    # dan memulai ulang uptime, sehingga justru menyamarkan masalah.
+    args = [a for a in sys.argv[1:] if a != "--no-reset"]
+    no_reset = len(args) != len(sys.argv) - 1
+    duration = float(args[0]) if len(args) > 0 else 20.0
+    port = args[1] if len(args) > 1 else "/dev/ttyUSB0"
     commands = [] if sys.stdin.isatty() else [ln.strip() for ln in sys.stdin if ln.strip()]
 
     fd = os.open(port, os.O_RDWR | os.O_NOCTTY)
@@ -55,12 +61,23 @@ def main() -> int:
     attrs[5] = BAUD
     termios.tcsetattr(fd, termios.TCSANOW, attrs)
 
-    reset_board(fd)
+    if no_reset:
+        # Biarkan board berjalan; hanya bersihkan data basi di buffer driver.
+        termios.tcflush(fd, termios.TCIFLUSH)
+    else:
+        reset_board(fd)
 
-    buf = bytearray()
     start = time.time()
     idx = 0
     next_cmd_at = 1.5 if commands else None
+
+    # Tulis LANGSUNG per potongan, bukan menumpuk di buffer lalu dicetak di
+    # akhir. Versi lama menahan seluruh output sampai proses selesai, sehingga
+    # `> file.log` tetap kosong selama pemantauan panjang (soak/uji reboot) —
+    # dan bukti crash baru terlihat setelah 30 menit, bukan saat terjadi.
+    def emit(chunk: bytes) -> None:
+        sys.stdout.write(chunk.decode("utf-8", "replace"))
+        sys.stdout.flush()
 
     while time.time() - start < duration:
         now = time.time() - start
@@ -77,10 +94,9 @@ def main() -> int:
             break
         if not chunk:
             break
-        buf.extend(chunk)
+        emit(chunk)
 
     os.close(fd)
-    sys.stdout.write(buf.decode("utf-8", "replace"))
     return 0
 
 

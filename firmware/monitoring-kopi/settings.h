@@ -31,8 +31,10 @@
 
 // ================================================================ versi build
 // v1.1.0 → v1.2.0 (M4.1): MQTT TLS 8883 + CA root ISRG tersemat.
+// v1.2.1 (29 Nov 2026): driver DHT22 sendiri (tanpa noInterrupts) — memperbaiki
+//   INT_WDT yang membuat alat reboot sendiri 5x dalam 8 menit.
 #ifndef FIRMWARE_VERSION
-#define FIRMWARE_VERSION "1.2.0"
+#define FIRMWARE_VERSION "1.2.1"
 #endif
 
 // Build dev mengaktifkan perintah serial SIM (injeksi alkohol virtual) dan

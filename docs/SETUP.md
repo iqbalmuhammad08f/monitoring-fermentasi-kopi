@@ -389,6 +389,11 @@ buffer PEM. Perbarui hanya bila rantai Let's Encrypt berubah:
 | `SIM <mgL>` / `SIM OFF` | **Dev only.** Injeksi alkohol virtual untuk uji M1.5 |
 | `CAL1 <pH>` / `CAL2 <pH>` | **Dev only.** Tangkap A2 sebagai titik kalibrasi |
 | `ADSTEST` | **Dev only.** Paksa bus error ADS untuk uji re-init I2C |
+| `DHTTEST` | Tera driver DHT22 sendiri: lama pembacaan, bit terbaca, checksum, status pin mengambang (5× berturut, ~11 s) |
+
+> **Memantau tanpa reset:** `python3 tools/serial-monitor.py 600 --no-reset`.
+> Tanpa `--no-reset`, skrip menarik DTR/RTS sehingga board **reboot** — matikan
+> uptime dan menghapus bukti crash yang sedang diburu.
 | `HELP` | Daftar perintah |
 
 ### 5.6 Verifikasi tanpa backend (M1)

@@ -4,6 +4,8 @@
 
 #include "console.h"
 
+#include "dht22.h"
+
 #include <math.h>
 
 #include "app-config.h"
@@ -194,6 +196,23 @@ void handleCommand(char* line) {
       Serial.printf("SIM ON: ethanol virtual %.2f mg/L (aktif s/d SIM OFF)\n",
                     mgL);
     }
+  } else if (!strcmp(cmd, "DHTTEST")) {
+    // Menera driver DHT22 sendiri: berapa lama pembacaan, apakah pin
+    // mengambang, dan berapa bit yang terbaca. Tidak memblokir > 6 ms.
+    for (uint8_t i = 0; i < 5; i++) {
+      dht22::Reading r{};
+      const bool ok = dht22::read(PIN_DHT22, &r);
+      Serial.printf("[DHTTEST] %s %lu us bit=%u cksum=%d pin%s%.2f C / %.1f %%\n",
+                    ok ? "OK  " : "GAGAL", (unsigned long)r.durationUs,
+                    (unsigned)r.bitsRead, (int)r.checksumOk,
+                    r.pinFloating ? "MENGGANTUNG " : "OK ",
+                    (double)r.temperatureC, (double)r.humidityPct);
+      Serial.printf("          raw %02X %02X %02X %02X %02X (sum %02X vs %02X)\n",
+                    r.raw[0], r.raw[1], r.raw[2], r.raw[3], r.raw[4],
+                    (uint8_t)(r.raw[0] + r.raw[1] + r.raw[2] + r.raw[3]),
+                    r.raw[4]);
+      delay(2100);  // hormati MIN_INTERVAL DHT22
+    }
   } else if (!strcmp(cmd, "ADSTEST")) {
     // Timeout konversi 40 ms, butuh 3 error berturut => jendela 1 s cukup.
     sensorsForceAdsFailures(1000);
@@ -252,6 +271,7 @@ void consolePrintHelp() {
   Serial.println(F("  CAL1 <pH>         tangkap A2 sebagai titik 1 (mis. CAL1 4.01)"));
   Serial.println(F("  CAL2 <pH>         tangkap A2 sebagai titik 2 (mis. CAL2 6.86)"));
   Serial.println(F("  ADSTEST           paksa bus error ADS (uji re-init I2C)"));
+  Serial.println(F("  DHTTEST           tera driver DHT22 (lama baca, pin mengambang)"));
   Serial.println(F("  (SIM/CAL hanya ada di build dev, lihat KOPI_DEV_FEATURES)"));
 #endif
   Serial.println(F("  HELP              daftar ini"));

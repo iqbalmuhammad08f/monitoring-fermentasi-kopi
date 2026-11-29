@@ -319,13 +319,31 @@ size_t telemetryBuildValveEventJson(const char* from, const char* to,
   return written < outLen ? written : 0;
 }
 
-size_t telemetryBuildBootEventJson(const HealthInfo& health, char* out,
+namespace {
+int g_resetReason = -1;
+const char* g_resetReasonName = "TIDAK DIKETAHUI";
+}  // namespace
+
+void telemetrySetResetReason(int reason, const char* name) {
+  g_resetReason = reason;
+  g_resetReasonName = name ? name : "TIDAK DIKETAHUI";
+}
+
+int telemetryResetReason() { return g_resetReason; }
+const char* telemetryResetReasonName() { return g_resetReasonName; }
+
+size_t telemetryBuildBootEventJson(const HealthInfo& health, int resetReason,
+                                   const char* resetReasonName, char* out,
                                    size_t outLen) {
   JsonDocument doc;
   doc["schema"] = 1;
   doc["type"] = "boot";
   doc["device_id"] = DEVICE_ID;
   doc["firmware"] = FIRMWARE_VERSION;
+  // Sebab reset ikut dikirim agar brownout terlihat di log backend/dashboard,
+  // tidak hanya saat kabel serial tercolok.
+  doc["reset_reason"] = resetReason;
+  doc["reset_reason_name"] = resetReasonName;
   doc["message"] = "boot fail-closed";
   doc["at"] = nullptr;  // waktu tidak diketahui dengan pasti
   doc["buffer_pending"] = health.bufferPending;

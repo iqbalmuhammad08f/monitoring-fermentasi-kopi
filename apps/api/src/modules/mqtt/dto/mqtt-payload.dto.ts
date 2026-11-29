@@ -369,6 +369,21 @@ export class EventDto {
   @MaxLength(128)
   message?: string | null;
 
+  /**
+   * Sebab reset dari `esp_reset_reason()` pada event boot (firmware v1.2.0+).
+   * 1 = POWERON, 15 = BROWNOUT, 3 = PANIC, 4 = TASK_WDT.
+   * Dipakai untuk membedakan masalah daya dari masalah software tanpa perlu
+   * membuka serial monitor di lokasi alat.
+   */
+  @IsOptional()
+  @IsInt()
+  reset_reason?: number | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(96)
+  reset_reason_name?: string | null;
+
   @IsOptional()
   @IsString()
   @MaxLength(32)

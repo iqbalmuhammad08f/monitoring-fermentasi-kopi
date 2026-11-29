@@ -202,7 +202,19 @@ export class MqttIngestService {
         break;
       }
       case 'boot':
-        this.logger.log(`boot ${topicDeviceId}: ${payload.message ?? '-'} firmware=${payload.firmware ?? '-'}`);
+        // Sebab reset dicetak di level WARN bila bukan power-on biasa: brownout
+        // dan panic adalah kondisi yang harus diselidiki, bukan info rutin.
+        if (payload.reset_reason && payload.reset_reason !== 1) {
+          this.logger.warn(
+            `boot ${topicDeviceId}: reset ${payload.reset_reason} ` +
+              `(${payload.reset_reason_name ?? 'tanpa nama'}) firmware=${payload.firmware ?? '-'}`,
+          );
+        } else {
+          this.logger.log(
+            `boot ${topicDeviceId}: ${payload.message ?? '-'} firmware=${payload.firmware ?? '-'} ` +
+              `reset=${payload.reset_reason_name ?? 'power-on'}`,
+          );
+        }
         await this.devices.touch(topicDeviceId, { status: 'online', lastSeenAt: new Date() });
         this.emitStatus(topicDeviceId, 'online', new Date());
         break;

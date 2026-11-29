@@ -100,7 +100,15 @@ size_t telemetryBuildValveEventJson(const char* from, const char* to,
                                     size_t outLen);
 size_t telemetryBuildHeartbeatJson(uint32_t uptimeS, const HealthInfo& health,
                                    char* out, size_t outLen);
-size_t telemetryBuildBootEventJson(const HealthInfo& health, char* out,
+// Sebab reset dicatat di setup() lalu dipakai saat event boot dikirim oleh
+// task jaringan (core 0) — nilai tidak berubah setelah boot, jadi aman dibaca
+// lintas core tanpa sinkronisasi tambahan.
+void telemetrySetResetReason(int reason, const char* name);
+int telemetryResetReason();
+const char* telemetryResetReasonName();
+
+size_t telemetryBuildBootEventJson(const HealthInfo& health, int resetReason,
+                                   const char* resetReasonName, char* out,
                                    size_t outLen);
 size_t telemetryBuildConfigAckJson(uint32_t version, bool applied,
                                    const char* reason, char* out, size_t outLen);
