@@ -26,7 +26,7 @@ constexpr uint16_t ADS_MIN_POLL_MS = 8;      // jangan polling register lebih ce
 constexpr uint8_t ADS_BUS_ERR_LIMIT = 3;
 constexpr uint16_t ADS_REINIT_BACKOFF_MS = 5000;
 constexpr uint16_t DS_CONVERSION_MS = 800;   // resolusi 12-bit butuh 750 ms
-constexpr uint16_t DHT_RETRY_MS = 2000;      // jeda minimal antar percobaan
+constexpr uint16_t DHT_INTERVAL_MS = 2100;    // DHT22 butuh >= 2 s antar sampel
 constexpr uint32_t I2C_CLOCK_HZ = 100000;
 constexpr uint16_t I2C_TIMEOUT_MS = 10;      // default 50 ms terlalu lama
 
@@ -385,12 +385,16 @@ void slowSensorTask(void* arg) {
   }
 
   // -------------------------------------------------------------- DHT22
-  if (nowMs - g_dhtLastAttemptMs >= SAMPLE_INTERVAL_MS) {
+  // DHT22 butuh >= 2 s antar sampel. Dipakai 2100 ms, bukan SAMPLE_INTERVAL_MS
+  // (2000 ms): tanpa margin, percobaan bisa jatuh di 1999 ms dan ditolak sensor.
+  if (nowMs - g_dhtLastAttemptMs >= DHT_INTERVAL_MS) {
     g_dhtLastAttemptMs = nowMs;
-    // Driver sendiri (dht22.cpp): TIDAK memanggil noInterrupts(), total
-    // pembacaan dibatasi ~6 ms. Library DHT 1.4.7 memakai InterruptLock dan
-    // timeout 41 x 1 ms yang memicu "Interrupt wdt timeout on CPU0" saat pin
-    // DHT22 mengambang (terbukti 29 Nov 2026, lihat docs/TASKS.md M1.8).
+    // Driver sendiri (dht22.cpp): tanpa `noInterrupts()` gaya library DHT,
+    // tetapi mengunci interrupt HANYA selama frame 40 bit (<=12 ms, terukur
+    // ~6 ms). Diperlukan karena task ini berbagi core 0 dengan WiFi/TLS/MQTT:
+    // preemption di tengah bit-banging membalik bit dan merusak checksum
+    // (~50% frame gagal, 29 Nov 2026). Library DHT 1.4.7 mengunci hingga
+    // 41 ms dengan timeout 1 ms per pulsa dan memicu INT_WDT (TASKS M1.8).
     dht22::Reading r{};
     const bool dhtOk = dht22::read(PIN_DHT22, &r);
     const float rh = dhtOk ? r.humidityPct : NAN;
@@ -412,9 +416,23 @@ void slowSensorTask(void* arg) {
       if (snap.dhtFailStreak < 0xFFFF) snap.dhtFailStreak++;
       // Retry otomatis pada siklus >= 2 s berikutnya.
       if (snap.dhtFailStreak == 1 || (snap.dhtFailStreak % 30) == 0) {
-        Serial.printf("[DHT22] gagal %u x berturut (null), %lu us%s, retry >= %u ms\n",
+        // Sertakan alasan supaya kegagalan bisa didiagnosis dari serial:
+        // bit kurang = timeout, checksum salah = frame rusak, pin mengambang =
+        // tidak ada jawaban sama sekali. Tanpa ini semua kegagalan tampak sama
+        // dan diagnosis berputar ke wiring padahal masalahnya timing.
+        Serial.printf("[DHT22] gagal %u x, %lu us, bit=%u %s\n",
                       snap.dhtFailStreak, (unsigned long)g_dhtLastDurationUs,
-                      g_dhtPinFloating ? " PIN MENGGANTUNG" : "", DHT_RETRY_MS);
+                      (unsigned)r.bitsRead,
+                      r.pinFloating
+                          ? "PIN MENGGANTUNG"
+                          : (r.bitsRead < 40 ? "TIMEOUT" : "CKSUM SALAH"));
+        if (r.bitsRead > 0) {
+          Serial.printf("        raw %02X %02X %02X %02X %02X (jumlah %02X vs %02X)\n",
+                        r.raw[0], r.raw[1], r.raw[2], r.raw[3], r.raw[4],
+                        (uint8_t)(r.raw[0] + r.raw[1] + r.raw[2] + r.raw[3]),
+                        r.raw[4]);
+        }
+        Serial.printf("        retry >= %u ms\n", DHT_INTERVAL_MS);
       }
     }
     g_dhtLastOk = (rhOk && tOk);

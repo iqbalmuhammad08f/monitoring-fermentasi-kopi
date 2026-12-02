@@ -1,7 +1,7 @@
 #pragma once
 
 // ============================================================================
-//  DHT22 — driver minimal, TANPA mematikan interrupt
+//  DHT22 — driver minimal dengan kunci interrupt berbatas waktu
 // ----------------------------------------------------------------------------
 //  Kenapa tidak memakai `DHT::read()` dari library DHT sensor library 1.4.7:
 //
@@ -19,16 +19,23 @@
 //  menit, selalu setelah pembacaan DHT22 gagal.
 //
 //  Driver ini:
-//    - TIDAK memanggil noInterrupts() sama sekali;
+//    - mengunci interrupt HANYA selama frame 40 bit (<=12 ms, terukur ~6 ms),
+//      bukan seluruh 41 pulsa dengan timeout 1 ms per pulsa seperti library;
 //    - memakai `esp_timer_get_time()` (64-bit, mikrodetik) untuk mengukur lebar
-//      pulsa, sehingga interrupt yang datang di tengah tidak merusak hasil;
-//    - membatasi TOTAL pembacaan ~3 ms, bukan 41 x 1 ms;
+//      pulsa;
+//    - mengukur lebar LOW dan HIGH tiap bit lalu membandingkannya (cara library
+//      DHT), bukan memakai ambang absolut yang mudah salah saat jitter;
 //    - menolak lebih awal bila pin tampak mengambang (selalu HIGH).
 //
-//  Konsekuensi: pembacaan tidak rewel soal jitter. Protokol DHT22 memakai pulsa
-//  26-28 us (bit 0) dan 70 us (bit 1) — pembedaannya ~40 us, jauh di atas
-//  resolusi esp_timer (1 us) dan di atas gangguan interrupt WiFi (~50-100 us
-//  sesekali, yang hanya menggeser satu tepi, bukan seluruh bit).
+//  Kenapa interrupt perlu dikunci meski hanya sesaat: di firmware produksi
+//  pembacaan berjalan di core 0, satu core dengan WiFi + TLS + MQTT. Tanpa
+//  penguncian, preemption menggeser tepi pulsa dan ~50% frame gagal checksum
+//  (terukur 29 Nov 2026), sedangkan driver yang sama 100% OK di cek-sensor
+//  yang tanpa WiFi. Kunci berbatas waktu ini tidak memicu INT_WDT.
+//
+//  Konsekuensi: pulsa 26-28 us (bit 0) dan 70 us (bit 1) dibedakan dengan
+//  membandingkan lebar LOW vs HIGH, bukan ambang absolut. Selama frame
+//  interrupt dikunci sehingga tidak ada tepi yang bergeser.
 // ============================================================================
 
 #include <Arduino.h>
@@ -51,7 +58,8 @@ struct Reading {
 };
 
 /**
- * Baca DHT22 sekali. Tidak pernah memblokir lebih dari ~3 ms.
+ * Baca DHT22 sekali. Mengunci interrupt maksimal TOTAL_BUDGET_US (~12 ms,
+ * terukur ~6 ms) dan tidak pernah memblokir lebih lama dari itu.
  *
  * @param pin GPIO data DHT22 (butuh pull-up 4k7-10k ke 3V3).
  * @param out hasil pembacaan; `humidityPct`/`temperatureC` hanya bermakna bila
