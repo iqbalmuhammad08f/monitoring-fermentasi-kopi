@@ -2,7 +2,7 @@
 
 Sistem monitoring fermentasi kopi berbasis ESP32. Alat membaca lima besaran (suhu must, suhu udara, kelembaban, pH, dan estimasi alkohol), mengirim data lewat MQTT, lalu menampilkannya di dashboard near real-time. Satu katup gas buang dikendalikan otomatis berdasarkan bacaan MQ-3 dan bisa di-override manual dari dashboard.
 
-> **Status: M3 dimulai — M0, M1, M2 selesai dan terverifikasi dengan ALAT NYATA.**
+> **Status: M4 — M0–M3 selesai dan diverifikasi dengan ALAT NYATA; M4.1 & M4.3 selesai.**
 > Alat `fermenter-01` terhubung ke broker ber-autentikasi (`u'fermenter-01'`),
 > telemetry masuk PostgreSQL dengan latensi **≈1 detik**, config & command
 > round-trip ter-ACK (`applied`), dan dedupe terbukti pada `msg_id` asli alat
@@ -16,16 +16,16 @@ Sistem monitoring fermentasi kopi berbasis ESP32. Alat membaca lima besaran (suh
 > `PUT /api/config`, `POST /api/valve`, dan dashboard di `apps/web` semuanya
 > berjalan end-to-end. Dashboard React 19 + Vite 8 + Tailwind 4 menampilkan 5
 > kartu sensor, grafik 1j/6j/24j dengan gap untuk `null`, panel katup
-> AUTO/MANUAL dengan dialog konfirmasi, drawer pengaturan (kalibrasi pH 2 titik,
-> MQ-3, ambang, parameter katup), serta fallback polling 10 detik saat WebSocket
-> putus. Frontend **tidak** bicara langsung ke MQTT — semua data lewat REST +
-> WebSocket backend (lihat `CONVENTIONS.md` §10).
+> AUTO/MANUAL dengan dialog konfirmasi, drawer pengaturan (kalibrasi pH 2 titik
+> atau 1 titik + slope, MQ-3, ambang, parameter katup), serta fallback polling
+> 10 detik saat WebSocket putus. Frontend **tidak** bicara langsung ke MQTT —
+> semua data lewat REST + WebSocket backend (lihat `CONVENTIONS.md` §10).
 >
 > **Infrastruktur:** VPS `104.234.177.60`, dashboard di
 > **`https://fermenter-kopi.iqbalaja.my.id`**, broker TLS di
 > `mqtt.iqbalaja.my.id:8883`. Keduanya sudah berjalan (M4.1/M4.3).
 >
-> Firmware v1.1 (M1) sudah berjalan di alat nyata: telemetry 10 s sesuai PRD
+> Firmware v1.2 (M1/M4.1) sudah berjalan di alat nyata: telemetry 10 s sesuai PRD
 > §12.2, buffer RAM 360 record replay `oldest-first`, state machine katup
 > AUTO/MANUAL, config & command dari MQTT, watchdog 30 s. Terukur loop
 > **11,1 ms** (AC < 20 ms), **0 iterasi > 20 ms** pada link sehat. Karena
@@ -33,11 +33,12 @@ Sistem monitoring fermentasi kopi berbasis ESP32. Alat membaca lima besaran (suh
 > (100 pesan duplikat → 100 baris unik).
 >
 > Hardware 27 Nov 2026 malam: **DHT22** dan **MQ-3** pulih setelah konektor
-> longgar dirapikan. MQ-3 0,259 V stabil, `R0 = 183,1 kΩ` (estimasi) →
-> `ethanol_mg_l` ≈ 0,41 mg/L. **Uji uap alkohol lulus 28 Nov 2026**: MQ-3 naik
-> 0,234 → 0,815 V, katup buka di 1,17 mg/L dan tutup di 0,47 mg/L. Sisa
-> pekerjaan: **kalibrasi pH 2 titik** dengan buffer asli (sekarang memakai angka
-> contoh PRD). Detail di [`docs/HARDWARE-CHECK.md`](docs/HARDWARE-CHECK.md).
+> longgar dirapikan. MQ-3 0,259 V stabil, `RL` modul **1,0 kΩ** (terukur) →
+> `R0` = **18,31 kΩ** → `ethanol_mg_l` ≈ 0,4 mg/L. **Uji uap alkohol lulus 28
+> Nov 2026**: MQ-3 naik 0,234 → 0,815 V, katup buka di 1,17 mg/L dan tutup di
+> 0,47 mg/L. pH dikalibrasi **satu titik** (buffer 7, 2,500 V) + slope asumsi
+> 0,179 V/pH; akurasi absolut menunggu buffer 4,01/6,86. Detail di
+> [`docs/HARDWARE-CHECK.md`](docs/HARDWARE-CHECK.md).
 
 ## Fitur MVP
 
@@ -47,7 +48,7 @@ Sistem monitoring fermentasi kopi berbasis ESP32. Alat membaca lima besaran (suh
 | Grafik histori | Rentang 1 jam / 6 jam / 24 jam, downsampling otomatis |
 | Katup otomatis | Hysteresis + konfirmasi sampel + `max_open_s` + `min_closed_s` |
 | Katup manual | Buka / Tutup / Kembali ke AUTO dengan konfirmasi dan ACK |
-| Panel pengaturan | Kalibrasi pH 2 titik, R0 MQ-3, ambang, parameter katup |
+| Panel pengaturan | Kalibrasi pH (2 titik atau 1 titik + slope), R0 MQ-3, ambang, parameter katup |
 | Buffer offline | Ring buffer RAM 1 jam, dikirim ulang saat online |
 | Badge status | Online/offline, sensor error, buffer pending, config pending/rejected |
 
@@ -90,7 +91,8 @@ flowchart LR
 │   └── web/                    # dashboard React + Vite (M3–M4)
 ├── firmware/
 │   ├── monitoring-kopi/        # sketch Arduino + sketch.yaml (M1)
-│   └── diagnostik/             # alat uji hardware M0.4 (bukan produksi)
+│   ├── diagnostik/             # alat uji hardware M0.4 (bukan produksi)
+│   └── cek-sensor/             # cek sensor + kalibrasi lapangan (mandiri)
 ├── tools/                      # skrip bantu (serial monitor, dsb.)
 ├── docs/
 │   ├── PRD.md
@@ -172,6 +174,19 @@ arduino-cli monitor -p /dev/ttyUSB0 -c baudrate=115200
 ```
 
 Perintah serial (`HELP`, `CAL1`, `CAL2`, `R0`, `GAIN`) dijelaskan di [`docs/HARDWARE-CHECK.md`](docs/HARDWARE-CHECK.md) §3.
+
+Untuk pengecekan berulang dan kalibrasi lapangan, pakai sketch mandiri
+[`firmware/cek-sensor/`](firmware/cek-sensor/README.md). Sketch ini punya
+perintah `STATUS`, `REPORT`, `TEST`, `I2C`, `CAL1`/`CAL2`, `R0`, `RL`, `GAIN`,
+dan `VALVE`, tanpa WiFi/MQTT:
+
+```bash
+cd firmware/cek-sensor
+cp config.h.example config.h   # opsional
+arduino-cli compile --profile esp32 .
+arduino-cli upload  --profile esp32 -p /dev/ttyUSB0 .
+python3 ../../tools/serial-monitor.py 60
+```
 
 ### 3. Backend (M2)
 

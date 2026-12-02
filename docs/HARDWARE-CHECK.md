@@ -6,26 +6,26 @@ Acuan nilai target: [`docs/HARDWARE.md`](HARDWARE.md) §4–§7 dan [`docs/PRD.m
 
 > **Peringatan.** Lakukan pengukuran sebelum katup dihubungkan ke gas buang. Cabut adaptor 12 V saat mengukur jalur logika.
 
-**Tanggal pengukuran:** 27 November 2026
-**Diukur oleh:** pembacaan serial firmware diagnostik (`firmware/diagnostik`)
+**Tanggal pengukuran:** 27 November 2026 (diperbarui 2 Desember 2026)
+**Diukur oleh:** pembacaan serial firmware diagnostik (`firmware/diagnostik`) + multimeter
 **Board (MAC):** `38:3E:51:D3:78:F8` (ESP32-D0WD-V3 rev 3.1)
 
 ---
 
-## 0. Ringkasan hasil (27 Nov 2026)
+## 0. Ringkasan hasil (diperbarui 2 Des 2026)
 
-Pengukuran otomatis oleh `firmware/diagnostik/diagnostik.ino`, 34 sampel @2 detik (≈70 detik), gain `GAIN_TWOTHIRDS` (default aman ±6,144 V).
+Pengukuran otomatis oleh `firmware/diagnostik/diagnostik.ino`, 34 sampel @2 detik (≈70 detik), gain `GAIN_TWOTHIRDS` (default aman ±6,144 V). Nilai `RL` dan kalibrasi pH diperbarui 2 Des 2026.
 
 | Sensor | Mean | Stdev | Status |
 |---|---|---|---|
-| A2 (pH) | 2,6634 V | 0,0039 V | ⚠️ Belum dikalibrasi (bukan 2,50 V @ pH 7) |
-| A3 (MQ-3) | 0,0244 V → **0,259 V** | 0,0012 → **0,0010 V** | ✅ Pulih 27 Nov malam (port longgar) |
+| A2 (pH) | 2,6634 V (cell diam) → **2,500 V** (buffer pH 7) | 0,0039 V | ✅ Titik 1 kalibrasi; titik 2 turunan slope 0,179 V/pH |
+| A3 (MQ-3) | 0,0244 V → **0,259 V** | 0,0012 → **0,0010 V** | ✅ Pulih 27 Nov malam (port longgar); `RL` = 1,0 kΩ |
 | DHT22 suhu | 28,99 °C | 0,033 °C | ✅ Stabil |
 | DHT22 RH | 86,43 % | 0,11 % | ✅ Stabil |
-| DS18B20 | 29,12 °C | 0,000 °C | ✅ Stabil |
-| ADS1115 | — | — | ✅ terdeteksi `0x48`, 1 DS18B20 terdeteksi |
+| DS18B20 | 29,12 °C | 0,000 °C | ✅ Stabil; pull-up sudah dipasang |
+| ADS1115 | — | — | ✅ **J&BT I2C ADS1115 ADC-PGA** @ `0x48`; VDD 5 V **tanpa level shifter** |
 
-**Kesimpulan (diperbarui 27 Nov 2026 malam):** wiring I2C dan DS18B20 **sehat**. **DHT22** dan **MQ-3** sempat gagal karena **konektor longgar**; setelah dirapikan keduanya normal (DHT22 29,30 °C/87,8 %RH, MQ-3 0,259 V). Sisa satu pekerjaan: **kalibrasi pH 2 titik** dengan buffer asli.
+**Kesimpulan:** wiring I2C dan DS18B20 **sehat**. **DHT22** dan **MQ-3** sempat gagal karena **konektor longgar**; setelah dirapikan keduanya normal. pH sudah dikalibrasi **satu titik** (buffer 7) + slope asumsi. Dua hal masih terbuka: **akurasi pH** (butuh buffer 4,01/6,86 asli) dan **keamanan pin I2C** (VDD 5 V tanpa shifter, §1.4).
 
 ---
 
@@ -33,25 +33,52 @@ Pengukuran otomatis oleh `firmware/diagnostik/diagnostik.ino`, 34 sampel @2 deti
 
 | # | Item (TASKS M0.4) | Cara ukur / cek | Target | Hasil | Lulus? | Catatan |
 |---|---|---|---|---|---|---|
-| 1 | Merk/tipe modul ADS1115 | Baca silkscreen modul | Tercatat | | ☐ | **Belum dicatat** — perlu dicek fisik |
-| 2 | Merk/tipe modul pH | Baca silkscreen modul | Tercatat | | ☐ | **Belum dicatat** — perlu dicek fisik |
-| 3 | Nilai `RL` MQ-3 | Baca resistor dekat AOUT / datasheet modul | 10 kΩ atau 1 kΩ | | ☐ | **Belum dipastikan** — ukur resistor saat daya lepas |
-| 4 | MQ-3 burn-in | Lama heater menyala 5 V | ≥ 24 jam | | ☐ | **Belum terverifikasi** |
-| 5 | Tegangan A2 @ buffer pH 7 | Probe di buffer pH 7, baca serial | 2,50 V ± 0,1 V | **2,6634 V** (mean, cell diam) | ☐ | Selisih **+0,16 V** dari 2,50 V → **wajib kalibrasi 2 titik** |
-| 6 | Tegangan A3 @ udara bersih | Udara bersih, baca serial | **> 0,05 V** | **0,0244 V → 0,259 V** | ✅ | Pulih setelah **port longgar dirapikan** + burn-in; lihat §1.1 |
-| 7 | Level shifter I2C | Ukur SDA/SCL idle di sisi ESP32 | ≤ 3,3 V | **Belum diukur** | ☐ | ADS merespons, tapi level fisik **wajib** dicek multimeter. Dikonfirmasi terpasang oleh pemilik alat 27 Nov |
+| 1 | Merk/tipe modul ADS1115 | Baca silkscreen modul | Tercatat | **J&BT I2C ADS1115 ADC-PGA**, chip `B179` | ☑ | Foto 2 Des 2026; breakout biru 10 pin, jumper VDD di sisi pin |
+| 2 | Merk/tipe modul pH | Baca silkscreen modul | Tercatat | **Belum dicatat** — hanya diketahui output analog 2,5 V @ pH 7 | ☐ | Perlu foto silkscreen; tidak memblokir karena kalibrasi memakai tegangan terukur |
+| 3 | Nilai `RL` MQ-3 | Baca resistor dekat AOUT / datasheet modul | 10 kΩ atau 1 kΩ | **1,0 kΩ** (multimeter, daya lepas; diukur ulang 2 Des 2026) | ☑ | Bukan 10 kΩ. `Rs`/`R0` diskalakan ulang → 18,31 kΩ |
+| 4 | MQ-3 burn-in | Lama heater menyala 5 V | ≥ 24 jam | **≥ 24 jam** (27 Nov) + menyala terus sejak itu | ☑ | `Vout` 0,0244 → 0,259 V, stdev 1 mV |
+| 5 | Tegangan A2 @ buffer pH 7 | Probe di buffer pH 7, baca serial | 2,50 V ± 0,1 V | **2,500 V** setelah konfigurasi `PH_CAL_V1` di `cek-sensor` | ☑ | Titik 1 kalibrasi; pH2/V2 diturunkan dari slope asumsi 0,179 V/pH |
+| 6 | Tegangan A3 @ udara bersih | Udara bersih, baca serial | **> 0,05 V** | **0,0244 V → 0,259 V** | ☑ | Pulih setelah **port longgar dirapikan** + burn-in; lihat §1.1 |
+| 7 | Level shifter I2C | Ukur SDA/SCL idle di sisi ESP32 | ≤ 3,3 V | **Tidak dipakai** (keputusan pemilik, 2 Des 2026) | ☐ | ADS VDD **5 V** langsung ke GPIO21/22 → **risiko pin ESP32 rusak**; lihat §1.4 |
 | 8 | Relay default saat boot | Nyalakan ESP32, ukur IN relay | `HIGH` (katup tertutup) | **HIGH** (dikonfirmasi firmware) | ☑ | Fail-closed bekerja: `digitalWrite` sebelum `pinMode` |
 
 ### 1.1 Temuan MQ-3 — SELESAI (port longgar)
 
 > **Status akhir 27 Nov 2026 malam: pulih.** `Vout` = **0,259 V** (38 sampel,
-> stdev 1,0 mV, drift −0,0085 V/jam), `Rs` = 183,1 kΩ, `R0` = 183,1 kΩ
-> (estimasi udara bersih). `ethanol_mg_l` = 0,41 mg/L, `sensor_ok.mq3 = true`.
-> Penyebabnya **konektor/port longgar**, bukan sensor mati atau heater mati.
-> Prosedur di bawah dipertahankan sebagai catatan diagnosis.
+> stdev 1,0 mV, drift −0,0085 V/jam). **RL modul terukur 1,0 kΩ** (2 Des 2026),
+> sehingga `Rs` = `R0` = **18,31 kΩ** — bukan 183,1 kΩ yang dulu dihitung dengan
+> asumsi RL 10 kΩ. `ethanol_mg_l` = 0,41 mg/L, `sensor_ok.mq3 = true`.
+> Penyebab kegagalan awal **konektor/port longgar**, bukan sensor mati atau
+> heater mati. Prosedur di bawah dipertahankan sebagai catatan diagnosis.
 >
 > Ringkasan pulih ada di [`docs/HARDWARE.md`](HARDWARE.md) §7.4 dan prosedur uji
 > uap alkohol di §7.5.
+
+### 1.4 Level shifter I2C — keputusan 2 Des 2026 (BELUM AMAN)
+
+Rangkaian aktual **tidak memakai level shifter**: ADS1115 diberi VDD **5 V** dan
+SDA/SCL tersambung langsung ke GPIO21/22 ESP32.
+
+Ini bertentangan dengan [`HARDWARE.md`](HARDWARE.md) §4. Modul ADS1115 menarik
+SDA/SCL ke VDD lewat pull-up internalnya, jadi pin I2C akan berada di **5 V**
+sedangkan ESP32 tidak 5 V tolerant (batas absolut 3,6 V).
+
+| Fakta | Nilai |
+|---|---|
+| VDD ADS1115 (terukur pemilik) | 5 V lewat expansion board |
+| Level shifter | tidak dipasang |
+| Tegangan SDA/SCL idle | **belum diukur multimeter** |
+| Risiko | pin GPIO21/22 rusak permanen |
+
+**Rekomendasi (pilih satu):**
+
+1. Pasang level shifter BSS138 4-channel pada SDA/SCL (cara PRD §13.1); atau
+2. Pindahkan VDD ADS1115 ke **3,3 V** — aman tanpa shifter, tetapi
+   input maksimum turun ke 3,3 V sehingga **MQ-3 butuh pembagi 2:1** dan
+   `mq3_divider_ratio` menjadi 2.0.
+
+Sampai salah satu dilakukan, alat sebaiknya tidak dinyalakan berjam-jam dan
+tidak dipakai demo panjang.
 
 ### 1.1a Catatan diagnosis awal: MQ-3 0,0244 V
 
@@ -95,11 +122,13 @@ Kode lama Anda memakai `GAIN_ONE` (±4,096 V). Dengan MQ-3 yang bisa mendekati 5
 
 ### 2.2 Tegangan pH (item 5)
 
-1. Rakit ADS1115 + level shifter sesuai [`HARDWARE.md`](HARDWARE.md) §5.3.
+1. Rakit ADS1115 sesuai [`HARDWARE.md`](HARDWARE.md) §5.3 (tanpa level shifter
+   punya konsekuensi sendiri — lihat §1.4).
 2. Nyalakan alat; pastikan I2C terdeteksi di `0x48`.
 3. Bilas probe, celup ke buffer **pH 7**, tunggu 30–60 detik.
-4. Ukur A2 terhadap GND → catat.
-5. Jika hasil di luar 2,40–2,60 V, **jangan** lanjut kalibrasi 2 titik; periksa wiring/gain dulu.
+4. Ukur A2 terhadap GND → catat. Unit ini: **2,500 V**.
+5. Nilai ini menjadi `PH_CAL_V1` dengan `ph1 = 7.00`; titik kedua diturunkan
+   dari slope asumsi (lihat §3.3).
 
 ### 2.3 Tegangan MQ-3 (item 6)
 
@@ -110,8 +139,9 @@ Kode lama Anda memakai `GAIN_ONE` (±4,096 V). Dengan MQ-3 yang bisa mendekati 5
 
 ### 2.4 Level shifter (item 7)
 
-1. Dengan I2C aktif, ukur SDA dan SCL di sisi ESP32 (bukan sisi ADS).
-2. Nilai harus ≤ 3,3 V. Jika mendekati 5 V, **matikan segera** — pin ESP32 berisiko.
+**Tidak dipakai pada rangkaian 2 Des 2026.** Bila ADS1115 VDD tetap 5 V, ukur
+SDA/SCL di sisi ESP32 dengan I2C aktif. Nilai harus ≤ 3,3 V; jika mendekati
+5 V, **matikan segera** dan pasang level shifter (lihat §1.4).
 
 ### 2.5 Relay (item 8)
 
@@ -124,6 +154,11 @@ Kode lama Anda memakai `GAIN_ONE` (±4,096 V). Dengan MQ-3 yang bisa mendekati 5
 ## 3. Alat bantu: firmware diagnostik
 
 `firmware/diagnostik/` membaca kelima sensor, memvalidasi rentang, dan mencetak angka siap-tempel ke tabel §1. Tidak ada MQTT/buffer — khusus M0.4.
+
+> Untuk pengecekan berulang setelah alat dirakit, gunakan
+> [`firmware/cek-sensor/`](../firmware/cek-sensor/README.md). Sketch itu punya
+> `TEST` (statistik beberapa sampel), `I2C` (scan bus), `REPORT` (JSON config +
+> snippet `config.h`), serta perintah kalibrasi yang sama. Tidak menulis NVS.
 
 ### 3.1 Compile & upload
 
@@ -145,7 +180,9 @@ arduino-cli monitor -p /dev/ttyUSB0 -c baudrate=115200
 | `VALVE ON` / `VALVE OFF` | Uji relay (LOW = terbuka) |
 | `REPORT` | Ringkasan siap-tempel |
 
-### 3.3 Alur kalibrasi pH 2 titik
+### 3.3 Alur kalibrasi pH — dua titik atau satu titik
+
+**Mode A — dua titik (buffer asli, paling akurat):**
 
 1. Bilas probe, celup ke **buffer 4,01**, tunggu 30–60 detik sampai tegangan stabil.
 2. Ketik `CAL1 4.01` → firmware mencatat V1.
@@ -154,12 +191,37 @@ arduino-cli monitor -p /dev/ttyUSB0 -c baudrate=115200
 5. Cek slope yang dicetak: **0,15–0,22 V/pH**. Di luar itu, curigai probe kotor/rusak.
 6. Ketik `REPORT` untuk ringkasan.
 
+**Mode B — satu titik + slope asumsi (dipakai unit ini, 2 Des 2026):**
+
+Dipakai karena hanya buffer **pH 7** yang tersedia. Titik 1 adalah pengukuran
+nyata; titik 2 **diturunkan** dengan slope asumsi agar kontrak dua titik
+terpenuhi.
+
+| Langkah | Nilai |
+|---|---|
+| Celup probe di buffer pH 7, catat A2 | `V1 = 2,500 V`, `pH1 = 7,00` |
+| Slope asumsi (titik tengah 0,15–0,22) | `0,179 V/pH` |
+| Titik 2 turunan (`V1 + slope × 1 pH`) | `V2 = 2,679 V`, `pH2 = 6,00` |
+
+Kirim lewat dashboard (mode **Satu titik (buffer pH 7)** di drawer pengaturan)
+atau langsung:
+
+```json
+{"calibration":{"ph":{"v1":2.5,"ph1":7.0,"v2":2.679,"ph2":6.0}}}
+```
+
+> **Batasan yang wajib disebut di laporan:** akurasi absolut hanya sebaik asumsi
+> slope. Kalau probe sebenarnya 0,17 atau 0,19 V/pH, error di sekitar pH 4 bisa
+> mencapai ±0,3–0,5 pH. Titik 2 bukan hasil ukur dan jangan dilaporkan sebagai
+> buffer 6,00. Ini tercatat di `CONVENTIONS.md` §10 (2 Des 2026).
+
 **Validasi otomatis** (mencegah kalibrasi palsu):
 
 | Kondisi | Perilaku firmware |
 |---|---|
 | Baru 1 titik diisi | `PH` = `CALIBRATION_NOT_VALID`, slope tidak dihitung |
 | `|V1−V2| < 0,05 V` | **KALIBRASI DITOLAK** — biasanya probe tidak benar-benar dicelup buffer |
+| `pH1 == pH2` | **KALIBRASI DITOLAK** — slope tak terdefinisi |
 | Slope di luar 0,15–0,22 V/pH | Diterima, tapi diberi peringatan "curigai probe/wiring" |
 
 > Dua titik dengan tegangan nyaris sama akan menghasilkan slope tak berarti (mis. pH −55). Guard ini mencegah angka sampah masuk ke config M1.
@@ -168,7 +230,7 @@ arduino-cli monitor -p /dev/ttyUSB0 -c baudrate=115200
 
 1. Pastikan sudah burn-in ≥ 24 jam.
 2. Letakkan di udara bersih, tunggu stabil.
-3. Catat `Rs` dari output serial.
+3. Catat `Rs` dari output serial (dengan `RL` modul yang benar — unit ini **1,0 kΩ**).
 4. Ketik `R0 <nilai Rs>`.
 
 > Firmware memberi **peringatan** bila `R0` diisi sementara `Vout` masih ≤ 0,05 V. Nilai `R0` tetap tersimpan, tapi otomasi alkohol tidak aman sampai sinyal MQ-3 benar-benar naik.

@@ -1,0 +1,11 @@
+profiles:
+  esp32:
+    fqbn: esp32:esp32:esp32
+    platforms:
+      - platform: esp32:esp32 (3.3.12)
+    libraries:
+      - Adafruit ADS1X15 (2.6.2)
+      - Adafruit BusIO (1.17.4)
+      - Adafruit Unified Sensor (1.1.15)
+      - OneWire (2.3.8)
+      - DallasTemperature (4.0.6)

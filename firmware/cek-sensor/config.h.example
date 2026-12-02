@@ -1,0 +1,64 @@
+#pragma once
+
+// ============================================================================
+//  config.h.example — salin menjadi config.h lalu ubah bila perlu.
+// ----------------------------------------------------------------------------
+//  config.h TIDAK di-commit (sudah ada di .gitignore: firmware/**/config.h).
+//  Sketch tetap bisa di-compile tanpa config.h; nilai di bawah adalah default
+//  PRD yang dipakai saat config.h tidak ada.
+//
+//  Kalibrasi lewat serial (CAL1/CAL2/R0) TIDAK ditulis ke NVS. Setelah selesai,
+//  ketik REPORT lalu tempel nilai yang dicetak ke file ini agar tersimpan.
+// ============================================================================
+
+// ===== Pin (PRD §13.1) =====
+#define PIN_DHT22 15
+#define PIN_DS18B20 16
+#define PIN_VALVE 17
+#define PIN_I2C_SDA 21
+#define PIN_I2C_SCL 22
+#define PIN_LED_STATUS 2
+
+// ===== ADS1115 =====
+#define ADS1115_ADDR 0x48
+// 1 = GAIN_TWOTHIRDS (±6,144 V, aman untuk MQ-3 yang mendekati 5 V)
+// 0 = GAIN_ONE (±4,096 V)
+#define ADS1115_GAIN_TWOTHIRDS 1
+
+// Kanal ADS1115 (modul ini memakai A2 untuk pH dan A3 untuk MQ-3)
+#define ADS_CH_AUX0 0
+#define ADS_CH_AUX1 1
+#define ADS_CH_PH 2
+#define ADS_CH_MQ3 3
+
+// ===== Sampling =====
+// DHT22 butuh jeda minimal 2 detik antar pembacaan.
+#define SAMPLE_INTERVAL_MS 2000
+#define MEDIAN_N 5
+
+// ===== Pembagi tegangan =====
+// Firmware produksi mengalikan hasil ADS dengan rasio ini. Biarkan 1.0 bila
+// keluaran modul langsung masuk ke ADS.
+#define PH_DIVIDER_RATIO 1.0f
+#define MQ3_DIVIDER_RATIO 1.0f
+
+// ===== Kalibrasi pH awal =====
+// 0.0 = belum dikalibrasi. Isi dari hasil CAL1/CAL2 + REPORT.
+#define PH_CAL_V1 0.0f
+#define PH_CAL_PH1 4.01f
+#define PH_CAL_V2 0.0f
+#define PH_CAL_PH2 6.86f
+
+// ===== Kalibrasi MQ-3 awal =====
+// R0 0.0 = belum dikalibrasi -> ethanol_mg_l null (otomasi alkohol nonaktif).
+// RL 1.0 kΩ = hasil ukur modul unit ini (2 Des 2026), BUKAN asumsi 10 kΩ.
+// R0 18.31 kΩ = Rs udara bersih yang dihitung ulang dengan RL tersebut.
+#define MQ3_RL_KOHM 1.0f
+#define MQ3_R0_KOHM 18.31f
+#define MQ3_VCC 5.0f
+#define MQ3_A 0.4f
+#define MQ3_B -1.43f
+
+// ===== Relay =====
+// 1 = aktif LOW (LOW membuka katup), 0 = aktif HIGH.
+#define VALVE_ACTIVE_LOW 1

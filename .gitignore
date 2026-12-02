@@ -40,6 +40,8 @@ pgdata/
 .idea/
 .DS_Store
 Thumbs.db
+# Lock LibreOffice/Word sementara (docs/*.docx terbuka)
+.~lock.*#
 
 # Temp
 tmp/
