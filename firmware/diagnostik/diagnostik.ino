@@ -15,9 +15,9 @@
 //    HELP              tampilkan daftar perintah
 //    GAIN 23 | GAIN 1  gain TWOTHIRDS (6.144V) / GAIN_ONE (4.096V)
 //    R0 <kohm>         set R0 MQ-3, mis. "R0 9.8"
-//    RL <kohm>         set RL MQ-3, mis. "RL 10" (default 10)
-//    PH1 <volt> <pH>   titik kalibrasi 1, mis. "PH1 3.040 4.01"
-//    PH2 <volt> <pH>   titik kalibrasi 2, mis. "PH2 2.530 6.86"
+//    RL <kohm>         set RL MQ-3, mis. "RL 1" (unit ini 1,0 kΩ)
+//    PH1 <volt> <pH>   titik kalibrasi 1, mis. "PH1 2.500 7.00"
+//    PH2 <volt> <pH>   titik kalibrasi 2, mis. "PH2 2.679 6.00" (turunan slope)
 //    CAL1 <pH>         tangkap tegangan A2 saat ini sebagai titik 1
 //    CAL2 <pH>         tangkap tegangan A2 saat ini sebagai titik 2
 //    VALVE ON|OFF      uji relay (LOW = katup terbuka)
@@ -55,14 +55,17 @@ DallasTemperature ds(&oneWire);
 
 // ---------------------------------------------------------------- state
 struct Calib {
-  float v1 = 3.040f, ph1 = 4.01f;
-  float v2 = 2.530f, ph2 = 6.86f;
+  // Titik 1 = buffer pH 7 hasil ukur unit ini (2,500 V); titik 2 diturunkan
+  // dari slope asumsi 0,179 V/pH. Ganti dengan buffer asli bila tersedia.
+  float v1 = 2.500f, ph1 = 7.00f;
+  float v2 = 2.679f, ph2 = 6.00f;
   bool  captured = false;
 } cal;
 
 struct Mq3Cal {
   float r0K = 0.0f;       // 0 = belum dikalibrasi
-  float rlK = 10.0f;
+  // Unit ini terukur 1,0 kΩ (2 Des 2026), bukan 10 kΩ.
+  float rlK = 1.0f;
   float vcc = 5.0f;
   float a = 0.4f;
   float b = -1.43f;

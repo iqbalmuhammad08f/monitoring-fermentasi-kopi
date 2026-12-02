@@ -28,9 +28,14 @@ bool phCalibrationUsable(const PhCalibration& cal) {
   // Kedua titik WAJIB terisi. Tanpa cek ini, v2=0 (belum diisi) menghasilkan
   // |V1-V2| ~2.9 V yang lolos rentang dan dianggap kalibrasi valid.
   if (cal.v1 < 0.1f || cal.v2 < 0.1f) return false;
+  if (!isfinite(cal.ph1) || cal.ph1 < 0.0f || cal.ph1 > 14.0f) return false;
+  if (!isfinite(cal.ph2) || cal.ph2 < 0.0f || cal.ph2 > 14.0f) return false;
   const float dv = fabsf(cal.v1 - cal.v2);
-  // Dua titik yang nyaris sama menghasilkan slope tak berarti (HARDWARE-CHECK §3.3).
-  return dv >= 0.05f && dv <= 3.0f;
+  const float dph = fabsf(cal.ph1 - cal.ph2);
+  // Dua titik yang nyaris sama (tegangan ATAU label pH) menghasilkan slope tak
+  // berarti (HARDWARE-CHECK §3.3).
+  if (dv < 0.05f || dv > 3.0f) return false;
+  return dph >= 0.01f;
 }
 
 // ---------------------------------------------------------------- JSON <-> struct
@@ -177,7 +182,7 @@ void configToJson(const RuntimeConfig& cfg, JsonDocument& doc) {
   JsonObject hw = doc["hardware"].to<JsonObject>();
   hw["ads1115_vdd"] = cfg.adsVdd;
   hw["ads1115_gain"] = "TWOTHIRDS";
-  hw["i2c_level_shifter"] = true;
+  hw["i2c_level_shifter"] = (ADS_I2C_LEVEL_SHIFTER != 0);
   hw["ph_divider_ratio"] = cfg.phDividerRatio;
   hw["mq3_divider_ratio"] = cfg.mq3DividerRatio;
 

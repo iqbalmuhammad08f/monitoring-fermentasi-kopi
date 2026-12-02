@@ -339,6 +339,7 @@ def main() -> int:
         ("purge>max_open", {"valve": {"fallback_purge": {"duration_s": 500}}}, "valve.fallback_purge.duration_s"),
         ("max_open<10", {"valve": {"max_open_s": 5}}, "valve.max_open_s"),
         ("|V1-V2|<0.05", {"calibration": {"ph": {"v1": 3.0, "v2": 3.01}}}, "calibration.ph.v2"),
+        ("pH1=pH2", {"calibration": {"ph": {"ph1": 7.0, "ph2": 7.0}}}, "calibration.ph.ph2"),
         ("ph_min>=ph_max", {"thresholds": {"ph_min": 6, "ph_max": 5}}, "thresholds.ph_min"),
         ("rh_min>=rh_max", {"thresholds": {"kelembaban_min": 95, "kelembaban_max": 90}}, "thresholds.kelembaban_min"),
         ("rl=0", {"calibration": {"mq3": {"rl_kohm": 0}}}, "calibration.mq3.rl_kohm"),

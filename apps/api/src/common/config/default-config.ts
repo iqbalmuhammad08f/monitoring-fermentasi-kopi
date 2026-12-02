@@ -90,13 +90,20 @@ export interface DeviceConfigPayload {
 /**
  * Nilai awal demo.
  *
- * `r0_kohm` memakai **183,1 kΩ**, nilai nyata yang terukur setelah burn-in dan
- * sudah dipakai alat sejak config v33 (diverifikasi lewat `CFG` 28 Nov 2026).
+ * `rl_kohm` = **1,0 kΩ** dan `r0_kohm` = **18,31 kΩ**: hasil ukur ulang
+ * resistor modul MQ-3 pada 2 Des 2026 (multimeter, daya lepas) dan `Rs` udara
+ * bersih yang dihitung ulang dengan RL tersebut. Sebelumnya dipakai asumsi
+ * RL 10 kΩ yang membuat R0 terbaca 183,1 kΩ — sepuluh kali terlalu besar.
+ * `ratio = Rs/R0` dan estimasi `ethanol_mg_l` **tidak berubah** karena RL
+ * saling menghapus di pembilang dan penyebut; yang berubah hanya skala Rs/R0.
+ *
  * Sengaja BUKAN `null`: `null` berarti otomasi alkohol nonaktif, sedangkan pada
  * alat ini otomasi aktif. Jangan diisi 0 — 0 bukan "belum dikalibrasi".
  *
- * Kalibrasi pH masih memakai angka contoh PRD (3,04 V & 2,53 V) karena probe
- * belum dikalibrasi dengan buffer asli; ganti lewat panel pengaturan (M3).
+ * Kalibrasi pH: titik 1 adalah hasil nyata buffer pH 7 (2,500 V). Titik 2
+ * **diturunkan** dari slope asumsi 0,179 V/pH (2,500 + 0,179 = 2,679 V untuk
+ * pH 6,00) karena buffer 4,01/6,86 belum tersedia. Slope asumsi ini harus
+ * dicatat sebagai batasan akurasi (CONVENTIONS §10, 2 Des 2026).
  */
 export const DEFAULT_CONFIG: DeviceConfigPayload = {
   schema: 1,
@@ -106,24 +113,25 @@ export const DEFAULT_CONFIG: DeviceConfigPayload = {
   hardware: {
     ads1115_vdd: 5.0,
     ads1115_gain: 'TWOTHIRDS',
-    i2c_level_shifter: true,
+    // Rangkaian aktual memakai ADS1115 VDD 5 V TANPA level shifter (2 Des
+    // 2026). Lihat peringatan risiko di docs/HARDWARE.md §4.
+    i2c_level_shifter: false,
     ph_divider_ratio: 1.0,
     mq3_divider_ratio: 1.0,
   },
   calibration: {
     ph: {
-      v1: 3.04,
-      ph1: 4.01,
-      v2: 2.53,
-      ph2: 6.86,
+      v1: 2.5,
+      ph1: 7.0,
+      v2: 2.679,
+      ph2: 6.0,
       calibrated_at: null,
     },
     mq3: {
-      // 183,1 kΩ = Rs udara bersih terukur setelah burn-in (HARDWARE §7.3),
-      // ditandai estimasi. BUKAN null: null berarti otomasi alkohol nonaktif,
-      // dan alat nyata sudah memakai nilai ini sejak config v33.
-      r0_kohm: 183.1,
-      rl_kohm: 10.0,
+      // Rs udara bersih terukur 18,31 kΩ dengan RL 1,0 kΩ (HARDWARE §7.3),
+      // ditandai estimasi. BUKAN null: null berarti otomasi alkohol nonaktif.
+      r0_kohm: 18.31,
+      rl_kohm: 1.0,
       vcc: 5.0,
       a: 0.4,
       b: -1.43,

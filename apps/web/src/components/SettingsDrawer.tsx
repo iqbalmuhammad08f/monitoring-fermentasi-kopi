@@ -71,6 +71,10 @@ interface FormState {
   ph1: number | null
   v2: number | null
   ph2: number | null
+  /** Mode kalibrasi satu titik (buffer pH 7); V2 diturunkan dari slope. */
+  singlePoint: boolean
+  /** Slope asumsi V/pH untuk mode satu titik. */
+  slope: number | null
   r0_kohm: number | null
   rl_kohm: number | null
   vcc: number | null
@@ -81,12 +85,59 @@ interface FormState {
   purgeDuration: number | null
 }
 
+/** Slope default: titik tengah rentang wajar probe 0,15–0,22 V/pH. */
+const DEFAULT_SLOPE = 0.179
+
+/** Lebar pH untuk titik kedua turunan (7,00 → 6,00 pada slope 0,179). */
+const DERIVED_PH_SPAN = 1.0
+
+/**
+ * Titik kedua turunan dari satu titik (buffer pH 7) + slope asumsi.
+ * V2 dihitung ke arah pH LEBIH RENDAH (V naik saat pH turun), jadi
+ * `V2 = V1 + slope * span`. Nilai ini bukan hasil ukur; hanya menjaga
+ * kontrak dua titik yang dipakai firmware dan backend.
+ */
+function deriveSecondPoint(
+  v1: number | null,
+  ph1: number | null,
+  slope: number | null,
+): { v2: number; ph2: number } | null {
+  if (v1 === null || ph1 === null || slope === null) return null
+  if (!(slope > 0) || !(ph1 - DERIVED_PH_SPAN >= 0)) return null
+  return {
+    v2: Number((v1 + slope * DERIVED_PH_SPAN).toFixed(4)),
+    ph2: Number((ph1 - DERIVED_PH_SPAN).toFixed(2)),
+  }
+}
+
+function slopeFromConfig(config: DeviceConfig): number {
+  const { v1, v2, ph1, ph2 } = config.calibration.ph
+  if (v1 === null || v2 === null || ph1 === null || ph2 === null) return DEFAULT_SLOPE
+  const dph = Math.abs(ph1 - ph2)
+  if (dph < 0.01) return DEFAULT_SLOPE
+  const slope = Math.abs(v1 - v2) / dph
+  // Config lama (dua buffer asli) tetap ditampilkan apa adanya.
+  return Number.isFinite(slope) ? slope : DEFAULT_SLOPE
+}
+
+/**
+ * Mode satu titik dikenali dari konfigurasi yang disimpan: titik 1 di pH 7 dan
+ * titik 2 tepat 1 pH di bawahnya (bentuk yang dihasilkan drawer ini).
+ */
+function isSinglePointConfig(config: DeviceConfig): boolean {
+  const { v1, v2, ph1, ph2 } = config.calibration.ph
+  if (v1 === null || v2 === null || ph1 === null || ph2 === null) return false
+  return Math.abs(ph1 - 7) < 0.005 && Math.abs(ph1 - ph2 - DERIVED_PH_SPAN) < 0.005 && v2 > v1
+}
+
 function stateFromConfig(config: DeviceConfig): FormState {
   return {
     v1: config.calibration.ph.v1,
     ph1: config.calibration.ph.ph1,
     v2: config.calibration.ph.v2,
     ph2: config.calibration.ph.ph2,
+    singlePoint: isSinglePointConfig(config),
+    slope: slopeFromConfig(config),
     r0_kohm: config.calibration.mq3.r0_kohm,
     rl_kohm: config.calibration.mq3.rl_kohm,
     vcc: config.calibration.mq3.vcc,
@@ -147,13 +198,20 @@ function SettingsForm({
   const phV = latest?.raw.ph_v ?? null
   const mq3V = latest?.raw.mq3_v ?? null
 
-  const livePh = useMemo(() => {
-    if (!form || form.v1 === null || form.v2 === null || form.ph1 === null || form.ph2 === null) return null
-    if (phV === null) return null
-    const dv = form.v1 - form.v2
+  // Titik yang benar-benar akan dikirim: mode satu titik menurunkan V2/pH2.
+  const derived = deriveSecondPoint(form.v1, form.ph1, form.slope)
+  const displayV1 = form.v1 ?? 0
+  const displayV2 = form.singlePoint ? (derived?.v2 ?? 0) : (form.v2 ?? 0)
+  // pH hitung memakai titik yang akan dikirim, bukan sisa form mode lain.
+  const displayPh = useMemo(() => {
+    if (phV === null || form.v1 === null || form.ph1 === null) return null
+    const v2 = form.singlePoint ? derived?.v2 : form.v2
+    const ph2 = form.singlePoint ? derived?.ph2 : form.ph2
+    if (v2 === null || v2 === undefined || ph2 === null || ph2 === undefined) return null
+    const dv = form.v1 - v2
     if (Math.abs(dv) < 0.05) return null
-    return form.ph1 + ((form.v1 - phV) * (form.ph2 - form.ph1)) / dv
-  }, [form, phV])
+    return form.ph1 + ((form.v1 - phV) * (ph2 - form.ph1)) / dv
+  }, [phV, form.v1, form.ph1, form.singlePoint, derived?.v2, derived?.ph2, form.v2, form.ph2])
 
   if (!open) return null
 
@@ -168,15 +226,23 @@ function SettingsForm({
   }
 
   const submit = async (): Promise<void> => {
+    // Kalibrasi satu titik (buffer pH 7): titik 2 diturunkan dari slope asumsi
+    // agar tetap memenuhi kontrak dua titik di firmware/backend. Titik 2 ini
+    // bukan hasil ukur — lihat peringatan di section pH.
+    const derived = deriveSecondPoint(form.v1, form.ph1, form.slope)
+    const phV1 = form.v1
+    const phPh1 = form.ph1
+    const phV2 = form.singlePoint ? derived?.v2 ?? null : form.v2
+    const phPh2 = form.singlePoint ? derived?.ph2 ?? null : form.ph2
     // Hanya kirim field yang benar-benar diisi; null berarti "kosongkan"
     // untuk kalibrasi pH (dua titik wajib) dan r0_kohm.
     const patch: ConfigPatch = {
       calibration: {
         ph: {
-          v1: form.v1,
-          ph1: form.ph1,
-          v2: form.v2,
-          ph2: form.ph2,
+          v1: phV1,
+          ph1: phPh1,
+          v2: phV2,
+          ph2: phPh2,
           // Waktu kalibrasi dicatat saat pengguna benar-benar mengubah dua titik.
           calibrated_at: Math.floor(Date.now() / 1000),
         },
@@ -262,12 +328,40 @@ function SettingsForm({
 
             {/* ------------------------------------------------ Kalibrasi pH */}
             <section className="elevated">
-              <SectionHeader title="Kalibrasi pH (2 titik)" />
+              <SectionHeader title="Kalibrasi pH" />
+              <div className="flex items-center gap-2 border-b border-line px-3 py-2">
+                <label className="flex cursor-pointer items-center gap-2 font-mono text-[9px] uppercase tracking-wider text-dim">
+                  <input
+                    type="checkbox"
+                    checked={form.singlePoint}
+                    onChange={(e) => update({ singlePoint: e.target.checked })}
+                    className="h-3 w-3 cursor-pointer accent-copper"
+                  />
+                  Satu titik (buffer pH 7)
+                </label>
+                <span className="ml-auto font-mono text-[8px] uppercase tracking-wide text-faint">
+                  {form.singlePoint ? 'V2 diturunkan' : '2 titik asli'}
+                </span>
+              </div>
               <div className="grid grid-cols-2 gap-2 px-3 py-2.5">
                 <NumberField label="V1 (buffer 1)" value={form.v1} step={0.001} unit="V" onChange={(v) => update({ v1: v })} />
                 <NumberField label="pH1" value={form.ph1} step={0.01} unit="pH" onChange={(v) => update({ ph1: v })} />
-                <NumberField label="V2 (buffer 2)" value={form.v2} step={0.001} unit="V" onChange={(v) => update({ v2: v })} />
-                <NumberField label="pH2" value={form.ph2} step={0.01} unit="pH" onChange={(v) => update({ ph2: v })} />
+                {form.singlePoint ? (
+                  <>
+                    <NumberField label="Slope asumsi" value={form.slope} step={0.001} unit="V/pH" onChange={(v) => update({ slope: v })} />
+                    <div className="flex flex-col justify-center font-mono text-[9px] uppercase tracking-wider text-faint">
+                      <span>V2 turunan</span>
+                      <span className="tabular-nums text-dim">
+                        {formatNumber(derived?.v2 ?? null, 4)} V @ pH {formatNumber(derived?.ph2 ?? null, 2)}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <NumberField label="V2 (buffer 2)" value={form.v2} step={0.001} unit="V" onChange={(v) => update({ v2: v })} />
+                    <NumberField label="pH2" value={form.ph2} step={0.01} unit="pH" onChange={(v) => update({ ph2: v })} />
+                  </>
+                )}
               </div>
               <dl className="grid grid-cols-2 gap-2 border-t border-line px-3 py-2 font-mono text-[9px] uppercase tracking-wider">
                 <div className="flex justify-between gap-2">
@@ -276,15 +370,12 @@ function SettingsForm({
                 </div>
                 <div className="flex justify-between gap-2">
                   <dt className="text-faint">pH hitung</dt>
-                  <dd className="tabular-nums text-ink/90">{formatNumber(livePh, 2)}</dd>
+                  <dd className="tabular-nums text-ink/90">{formatNumber(displayPh, 2)}</dd>
                 </div>
                 <div className="flex justify-between gap-2">
                   <dt className="text-faint">|V1−V2|</dt>
                   <dd className="tabular-nums text-dim">
-                    {form.v1 !== null && form.v2 !== null
-                      ? formatNumber(Math.abs(form.v1 - form.v2), 3)
-                      : '--'}{' '}
-                    V
+                    {formatNumber(Math.abs(displayV1 - displayV2), 3)} V
                   </dd>
                 </div>
                 <div className="flex justify-between gap-2">
@@ -293,7 +384,9 @@ function SettingsForm({
                 </div>
               </dl>
               <p className="border-t border-line px-3 py-1.5 font-mono text-[8px] uppercase leading-relaxed tracking-wide text-faint">
-                Celup probe di buffer, tunggu 30–60 s, catat A2. Dua titik wajib; |V1−V2| harus 0,05–3,0 V.
+                {form.singlePoint
+                  ? 'Celup probe di buffer pH 7, tunggu 30–60 s, catat A2. V2 & pH2 dihitung dari slope asumsi — akurasi absolut bergantung pada slope itu.'
+                  : 'Celup probe di buffer, tunggu 30–60 s, catat A2. Dua titik wajib; |V1−V2| harus 0,05–3,0 V.'}
               </p>
             </section>
 

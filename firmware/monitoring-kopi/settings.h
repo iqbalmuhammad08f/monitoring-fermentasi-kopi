@@ -43,6 +43,15 @@
 #define KOPI_DEV_FEATURES 1
 #endif
 
+// ===== Hardware analog =====
+// Rangkaian 2 Des 2026: ADS1115 VDD 5 V, SDA/SCL langsung ke ESP32 (tanpa
+// level shifter BSS138). Nilai 1 hanya untuk dokumentasi config; firmware
+// tidak mengubah perilaku berdasarkan flag ini. Risiko pin ESP32 ada di
+// docs/HARDWARE.md §4 — baca sebelum menyalakan alat dalam waktu lama.
+#ifndef ADS_I2C_LEVEL_SHIFTER
+#define ADS_I2C_LEVEL_SHIFTER 0
+#endif
+
 // ================================================================ pin (PRD §13.1)
 #ifndef PIN_DHT22
 #define PIN_DHT22 15

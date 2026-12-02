@@ -114,10 +114,16 @@ export function validateConfig(cfg: DeviceConfigPayload): ConfigValidationResult
   const bothPoints = isNum(ph.v1) && isNum(ph.v2) && ph.v1 > 0 && ph.v2 > 0;
   if (bothPoints) {
     const dv = Math.abs(ph.v1! - ph.v2!);
+    const dph = isNum(ph.ph1) && isNum(ph.ph2) ? Math.abs(ph.ph1 - ph.ph2) : null;
     if (ph.v1! < 0.1 || ph.v2! < 0.1) {
       add('calibration.ph.v1', 'kedua titik harus > 0.1 V');
     } else if (dv < 0.05 || dv > 3.0) {
       add('calibration.ph.v2', 'jarak |V1-V2| harus 0.05-3.0 V');
+    }
+    // Cermin firmware: label pH yang sama menghasilkan slope tak berarti
+    // (mis. satu titik + slope asumsi yang titik keduanya disalin apa adanya).
+    if (dph !== null && dph < 0.01) {
+      add('calibration.ph.ph2', 'pH titik 1 dan 2 tidak boleh sama');
     }
   }
   const phLabels = [ph.ph1, ph.ph2].filter((v): v is number => isNum(v));
