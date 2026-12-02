@@ -460,6 +460,10 @@ pH = pH1 + (V1 - V) * (pH2 - pH1) / (V1 - V2)
 | pH 3,80 | 3,08 V |
 
 - Prosedur: bilas probe dengan air suling → keringkan → buffer 4,01 (30–60 detik) → catat V1 → bilas → buffer 6,86 → catat V2.
+- **Mode satu titik** (bila hanya buffer pH 7 tersedia): `V1 = 2,500 V`,
+  `pH1 = 7,00`, lalu `V2`/`pH2` diturunkan dari slope asumsi 0,179 V/pH
+  (`2,679 V @ pH 6,00`). Akurasi absolut mengikuti ketepatan slope tersebut;
+  titik turunan bukan hasil ukur. Dipakai sejak 2 Des 2026.
 - Simpan probe di larutan KCl saat tidak dipakai.
 - Kalibrasi ulang setiap wiring/gain ADS berubah.
 - Kompensasi suhu pH: opsional (backlog); pada 20–30 °C error kecil.
@@ -474,8 +478,10 @@ ethanol_mg_l = a * pow(ratio, b)
 - `a` dan `b` dari kurva datasheet modul (kode saat ini: `0.4 * ratio^-1.43`).
 - **Burn-in 24–48 jam** sebelum kalibrasi; heater 5 V (±150 mA).
 - `R0` mengikuti definisi datasheet (umumnya pada konsentrasi referensi, mis. 0,4 mg/L alkohol), bukan otomatis Rs udara bersih. Jangan pakai placeholder `10.0`.
-- Pembacaan 0,016 V dengan `RL = 10 kΩ` → `Rs ≈ 3,1 MΩ`; indikasi belum burn-in, heater mati, atau AOUT tidak terhubung.
-- Verifikasi `RL` modul (10 kΩ vs 1 kΩ).
+- Pembacaan 0,016 V dengan `RL = 1,0 kΩ` (unit ini) → `Rs ≈ 311 kΩ`; indikasi belum burn-in, heater mati, atau AOUT tidak terhubung.
+- Verifikasi `RL` modul: unit ini **1,0 kΩ**, bukan 10 kΩ. Karena `RL` muncul di
+  `Rs` dan `R0`, `ratio` dan estimasi alkohol tidak berubah — tetapi angka
+  `Rs`/`R0` yang dilaporkan harus memakai RL yang benar.
 - Estimasi **tidak selektif** (alkohol, aseton, LPG, asap, kelembaban). Label dashboard: "estimasi".
 
 **Validasi:**
@@ -685,13 +691,13 @@ ACK:
   "hardware": {
     "ads1115_vdd": 5.0,
     "ads1115_gain": "TWOTHIRDS",
-    "i2c_level_shifter": true,
+    "i2c_level_shifter": false,
     "ph_divider_ratio": 1.0,
     "mq3_divider_ratio": 1.0
   },
   "calibration": {
-    "ph": { "v1": 3.04, "ph1": 4.01, "v2": 2.53, "ph2": 6.86, "calibrated_at": "2026-11-20T03:00:00Z" },
-    "mq3": { "r0_kohm": null, "rl_kohm": 10.0, "vcc": 5.0, "a": 0.4, "b": -1.43, "calibrated_at": null, "status": "pending_burn_in" }
+    "ph": { "v1": 2.5, "ph1": 7.0, "v2": 2.679, "ph2": 6.0, "calibrated_at": 1795793346 },
+    "mq3": { "r0_kohm": 18.31, "rl_kohm": 1.0, "vcc": 5.0, "a": 0.4, "b": -1.43, "calibrated_at": 1795793346, "status": "estimated_air_clean" }
   },
   "thresholds": {
     "suhu_must_min": 18, "suhu_must_max": 30,
@@ -714,7 +720,12 @@ ACK:
 }
 ```
 
-Catatan: nilai `ph` contoh; ganti dengan hasil ukur buffer. `r0_kohm: null` berarti MQ-3 belum dikalibrasi; dashboard menampilkan status "belum terkalibrasi" dan otomasi berbasis alkohol dinonaktifkan (fallback purge tetap jalan) sampai R0 terisi.
+Catatan: `r0_kohm: null` berarti MQ-3 belum dikalibrasi; dashboard menampilkan
+status "belum terkalibrasi" dan otomasi berbasis alkohol dinonaktifkan (fallback
+purge tetap jalan) sampai R0 terisi. Angka di atas adalah nilai **terukur unit
+ini** (2 Des 2026): `rl_kohm` hasil multimeter, `r0_kohm = Rs` udara bersih
+dengan `RL` tersebut, dan kalibrasi pH satu titik buffer 7 + slope asumsi
+(lihat §10.1).
 
 ### 12.5 REST API
 
@@ -768,9 +779,9 @@ Fallback: jika WS gagal 3× reconnect, frontend polling `GET /overview` tiap 10 
 | DHT22 data | 15 | pull-up 10k ke 3,3 V |
 | DS18B20 data | 16 | pull-up 4,7k ke 3,3 V, probe waterproof di must |
 | Relay/katup | 17 | low-trigger, default HIGH (tertutup), pull-up eksternal |
-| I2C SDA | 21 | ke ADS1115 lewat level shifter (sisi ESP32 3,3 V) |
-| I2C SCL | 22 | ke ADS1115 lewat level shifter (sisi ESP32 3,3 V) |
-| ADS1115 VDD | — | 5 V; pull-up I2C mengikuti VDD → wajib level shifter |
+| I2C SDA | 21 | ke ADS1115 (sisi ESP32 3,3 V). **Rangkaian 2 Des 2026 tanpa level shifter** — lihat HARDWARE §4 |
+| I2C SCL | 22 | ke ADS1115 (sisi ESP32 3,3 V). **Rangkaian 2 Des 2026 tanpa level shifter** — lihat HARDWARE §4 |
+| ADS1115 VDD | — | 5 V; pull-up I2C mengikuti VDD → **level shifter diwajibkan**; rangkaian aktual belum memakainya (risiko) |
 | ADS1115 gain | — | `GAIN_TWOTHIRDS` (±6,144 V) karena input MQ-3 bisa mendekati 5 V |
 | ADS1115 A0/A1 | — | diagnostik opsional |
 | ADS1115 A2 | — | pH, langsung, 2,5–3,1 V |
@@ -804,7 +815,7 @@ LED onboard: cepat = connecting, lambat = online, mati = error kritis.
 
 - Config disimpan di NVS; diperbarui dari topik `config` retained.
 - Firmware memvalidasi config (rentang, `close < open`); invalid → ACK `rejected`.
-- Kalibrasi pH 2 titik dan R0 MQ-3 diisi dari panel pengaturan.
+- Kalibrasi pH (dua titik buffer, atau satu titik buffer 7 + slope asumsi sejak 2 Des 2026) dan R0 MQ-3 diisi dari panel pengaturan.
 - Tegangan live dikirim di telemetry (`ph_v`, `mq3_v`) agar panel bisa menampilkan saat kalibrasi.
 
 ### 13.6 Logika katup
@@ -972,9 +983,9 @@ Dokumentasi M0 yang sudah tersedia: `README.md`, `docs/SETUP.md`, `docs/HARDWARE
 3. Katup solenoid normally-closed, low-trigger, ada relief valve mekanis.
 4. DS18B20 di dalam must; DHT22 di udara sekitar tangki.
 5. Modul pH menghasilkan 2,50 V pada pH 7; output 0–5 V.
-6. ADS1115 VDD 5 V; pH & MQ-3 langsung ke A2/A3; level shifter akan ditambahkan; gain `GAIN_TWOTHIRDS`.
-7. MQ-3 belum tentu sudah burn-in; 0,016 V belum bisa dipakai sebagai kadar alkohol.
-8. VPS tersedia tetapi akses & domain belum; development lokal dulu.
+6. ADS1115 VDD 5 V; pH & MQ-3 langsung ke A2/A3; gain `GAIN_TWOTHIRDS`. **Level shifter tidak dipasang** (2 Des 2026) — menyimpang dari kebutuhan keamanan, dicatat sebagai risiko terbuka di HARDWARE §4.
+7. MQ-3 sudah burn-in ≥ 24 jam; `RL` terukur 1,0 kΩ sehingga `R0` = 18,31 kΩ.
+8. VPS tersedia dan dipakai (`fermenter-kopi.iqbalaja.my.id`).
 9. Backend, broker, DB di-container; firmware tidak.
 10. Data demo boleh sintetis.
 
@@ -992,10 +1003,12 @@ Dokumentasi M0 yang sudah tersedia: `README.md`, `docs/SETUP.md`, `docs/HARDWARE
 
 ### Pertanyaan baru
 
-1. **Merk/tipe modul ADS1115** — apakah ada level shifter/regulator onboard?
+1. ~~**Merk/tipe modul ADS1115**~~ → **J&BT I2C ADS1115 ADC-PGA** (chip `B179`),
+   tanpa level shifter/regulator onboard yang dipakai (2 Des 2026).
 2. **Merk/tipe modul pH** — untuk memastikan rentang output dan offset.
-3. **Nilai RL modul MQ-3** — 10 kΩ atau 1 kΩ?
-4. **Sudah berapa lama MQ-3 burn-in?**
+   *Belum dicatat*; yang diketahui hanya 2,500 V @ pH 7.
+3. ~~**Nilai RL modul MQ-3**~~ → **1,0 kΩ** (multimeter, 2 Des 2026).
+4. ~~**Sudah berapa lama MQ-3 burn-in?**~~ → **≥ 24 jam** (27 Nov 2026).
 5. **Nilai ambang** — pakai default §10.2 atau ada acuan dosen/literatur?
 6. **Deadline** — asumsi 4 minggu; sesuaikan bila berbeda.
 7. **Akses VPS & domain** — kapan tersedia?

@@ -54,38 +54,51 @@ Aturan:
 - [x] Rangkaian terpasang & terbaca firmware diagnostik (`firmware/diagnostik`)
 - [x] ADS1115 terdeteksi @0x48, DS18B20 (1 device) & DHT22 terbaca stabil
 - [x] Relay default HIGH saat boot (fail-closed) — terkonfirmasi
-- [ ] Konfirmasi merk/tipe modul ADS1115 (belum dicatat fisik)
+- [x] Konfirmasi merk/tipe modul ADS1115 → **J&BT I2C ADS1115 ADC-PGA** (chip `B179`), foto 2 Des 2026
 - [ ] Konfirmasi merk/tipe modul pH (belum dicatat fisik)
-  > **Masih terbuka per 28 Nov 2026.** Kedua modul sudah terbaca (ADS @0x48,
-  > pH di A2), tetapi merek/tipe fisik belum difoto/dicatat. Ini tidak
-  > memblokir firmware; yang terpengaruh hanya ketepatan absolut pembacaan.
-- [ ] Konfirmasi nilai `RL` modul MQ-3 (belum diukur resistor) — **nilai 10 kΩ dipakai sebagai asumsi**; bila ternyata 1 kΩ, `R0` dan semua ambang alkohol harus dihitung ulang
+  > **Masih terbuka per 2 Des 2026.** Modul sudah terbaca (pH di A2, 2,500 V @
+  > buffer pH 7), tetapi merek/tipe fisik belum difoto/dicatat. Tidak memblokir
+  > firmware; yang terpengaruh hanya ketepatan absolut pembacaan.
+- [x] Konfirmasi nilai `RL` modul MQ-3 → **1,0 kΩ** (multimeter, daya lepas, diukur ulang 2 Des 2026)
+  > Bukan 10 kΩ seperti asumsi awal. Konsekuensi: `Rs`/`R0` = **18,31 kΩ**
+  > (bukan 183,1 kΩ). Estimasi alkohol & ambang tegangan **tidak berubah**
+  > karena `RL` saling menghapus di `ratio = Rs/R0`. Default config, firmware,
+  > `cek-sensor`, dan dokumentasi sudah diselaraskan 2 Des 2026.
 - [x] MQ-3 sudah burn-in ≥ 24 jam — **terverifikasi**: Vout naik 0,0244 → 0,259 V, stdev 1 mV (27 Nov malam)
-- [ ] Ukur tegangan A2 saat probe di buffer pH 7 → **hasil 2,6634 V** (target 2,50 V; perlu kalibrasi 2 titik)
+- [x] Ukur tegangan A2 saat probe di buffer pH 7 → **2,500 V** (dikonfigurasi lewat `cek-sensor`, 2 Des 2026)
+  > Dipakai sebagai titik 1 kalibrasi (`v1: 2.5`, `ph1: 7.0`). Titik 2 diturunkan
+  > dari slope asumsi 0,179 V/pH (`v2: 2.679`, `ph2: 6.0`) karena buffer 4,01/6,86
+  > belum tersedia. Batasan akurasi dicatat di CONVENTIONS §10.
 - [x] Ukur A3 di udara bersih → **0,0244 V → 0,259 V** setelah port longgar dirapikan
-- [x] Level shifter I2C terpasang — dikonfirmasi pemilik alat; pengukuran idle ≤ 3,3 V **belum** dilakukan multimeter
+- [x] Level shifter I2C — **diputuskan TIDAK dipakai** (2 Des 2026). ADS VDD 5 V langsung ke GPIO21/22
+  > **Risiko terbuka, bukan lulus.** Pin I2C ditarik ke 5 V oleh pull-up modul;
+  > ESP32 tidak 5 V tolerant. Sampai shifter dipasang atau VDD dipindah ke 3,3 V
+  > + pembagi MQ-3, alat berisiko merusak GPIO. Rincian: `HARDWARE.md` §4 dan
+  > `HARDWARE-CHECK.md` §1.4. AC M0.4 ("tidak ada pin 5 V ke GPIO") **tidak
+  > terpenuhi** karena keputusan ini; lihat item risiko di M4.2.
 
 **AC:** semua nilai tercatat di `docs/HARDWARE.md` atau catatan terpisah; tidak ada pin 5 V ke GPIO.
 
 > **Worksheet:** [`docs/HARDWARE-CHECK.md`](HARDWARE-CHECK.md) — sudah berisi hasil pengukuran 27 Nov 2026.
 >
 > **Status blocker firmware (diperbarui 27 Nov 2026 malam):**
-> 1. ~~**MQ-3 0,0244 V**~~ → **SELESAI.** Port longgar dirapikan + burn-in: Vout 0,259 V (stdev 1 mV). `R0` = 183,1 kΩ (estimasi) sudah diterapkan, otomasi alkohol aktif. Sisa: uji uap alkohol (HARDWARE §7.5).
-> 2. **pH belum dikalibrasi** → bias +2,78 terkonfirmasi empiris. Wajib 2 titik buffer dengan larutan asli; angka config saat ini masih contoh PRD.
-> 3. **`RL` belum dipastikan** → menentukan rumus `Rs`. Salah 10 kΩ vs 1 kΩ = error 10×. Semua angka alkohol di atas memakai asumsi `RL` = 10 kΩ.
-> 4. **Level shifter belum diukur fisik** → ADS merespons, tapi bila VDD 5 V tanpa shifter, pin ESP32 berisiko rusak.
+> 1. ~~**MQ-3 0,0244 V**~~ → **SELESAI.** Port longgar dirapikan + burn-in: Vout 0,259 V (stdev 1 mV). `R0` = 18,31 kΩ (RL 1,0 kΩ, **terukur**) sudah diterapkan, otomasi alkohol aktif. Sisa: uji ulang uap alkohol setelah RL dikoreksi (angka lama tetap berlaku).
+> 2. ~~**pH belum dikalibrasi**~~ → **SELESAI SEBAGIAN 2 Des 2026.** Titik 1 nyata di buffer pH 7 (2,500 V); titik 2 **diturunkan** dari slope asumsi 0,179 V/pH. Akurasi absolut belum terverifikasi dengan buffer 4,01/6,86 asli — tetap ditandai sebagai batasan.
+> 3. ~~**`RL` belum dipastikan**~~ → **SELESAI 2 Des 2026.** Terukur **1,0 kΩ**; `Rs`/`R0` dikoreksi ke 18,31 kΩ. Estimasi alkohol tidak berubah karena `RL` saling menghapus di `ratio`.
+> 4. **Level shifter tidak dipakai** → **risiko terbuka.** ADS VDD 5 V langsung ke GPIO21/22 (HARDWARE §4). Belum ada pengukuran SDA/SCL idle.
 >
-> Sisa item 2–4 tidak memblokir M1 (semua task M1 sudah berjalan) dan tidak memblokir M2. Yang masih menunggu: kalibrasi pH dengan buffer asli dan uji uap alkohol untuk memverifikasi ambang nyata.
+> Sisa item 2 (akurasi pH) dan 4 (keamanan pin I2C) tidak memblokir firmware,
+> tetapi keduanya **wajib disebut** sebagai batasan di laporan akhir.
 
 ### M0.5 Blocker yang harus diselesaikan
 - [x] Akses VPS & domain → **VPS `104.234.177.60`** (Ubuntu 24.04.3, 5,8 GB RAM, 50 GB bebas) + domain **`iqbalaja.my.id`**
-- [ ] Keputusan Basic Auth reverse proxy untuk demo publik
+- [x] Keputusan Basic Auth reverse proxy untuk demo publik → **dipasang** di Caddy untuk seluruh origin (28 Nov 2026, lihat M4.3)
 - [x] Deadline final dikonfirmasi → **4 minggu** (M1 minggu 1, M2 minggu 2, M3 minggu 3, M4 minggu 4)
 
-> Status 27 Nov 2026: VPS/domain dan Basic Auth **ditunda**. **Diperbarui 28 Nov 2026: akses VPS &
-> domain sudah ada** — DNS `@`, `www`, dan `mqtt` mengarah ke `104.234.177.60`. Rencana "demo di
-> LAN" (PRD §8.5) diganti deploy VPS. Keputusan Basic Auth masih terbuka dan baru relevan saat
-> demo publik (M4.3).
+> Status 27 Nov 2026: VPS/domain dan Basic Auth **ditunda**. **Diperbarui 2 Des 2026:** akses VPS &
+> domain sudah ada** — DNS `mqtt` dan `fermenter-kopi` mengarah ke `104.234.177.60`. Rencana "demo di
+> LAN" (PRD §8.5) diganti deploy VPS. **Basic Auth sudah dipasang** di Caddy untuk seluruh origin
+> (28 Nov 2026), jadi item ini sudah tertutup.
 >
 > Kondisi VPS saat serah terima: **belum ada** Docker/Podman, Nginx, Caddy, maupun certbot;
 > `ufw` inactive; **hanya port 22 terbuka**. Jadi M4.3 dimulai dari nol: amankan akses (ganti
@@ -192,12 +205,16 @@ Aturan:
 > | median | **0,2590 V** |
 > | stdev | **0,0010 V** (0,4%) |
 > | drift | −0,0085 V/jam (kecil, arah turun = Rs naik) |
-> | `Rs` | **183,1 kΩ** |
+> | `Rs` dengan `RL` 10 kΩ (asumsi 27 Nov, **salah**) | 183,1 kΩ |
+> | `RL` terukur (2 Des 2026) | **1,0 kΩ** |
+> | `Rs` dengan `RL` terukur | **18,31 kΩ** |
 >
-> `R0` = Rs udara bersih = **183,1 kΩ** (HARDWARE §7.3, ditandai *estimasi*),
-> dikirim sebagai config v33 (`r0_kohm: 183.1`, `status: estimated_air_clean`)
-> dan tersimpan di NVS. Hasil: `ethanol_mg_l` = **0,41 mg/L** di udara bersih
-> (teoretis 0,40), `sensor_ok.mq3=true`, dan fallback purge **berhenti otomatis**
+> `R0` = Rs udara bersih = **18,31 kΩ** (HARDWARE §7.3, ditandai *estimasi*,
+> dengan `RL` terukur 1,0 kΩ),
+> dikirim sebagai config (`r0_kohm: 18.31`, `rl_kohm: 1.0`,
+> `status: estimated_air_clean`) dan tersimpan di NVS. Hasil:
+> `ethanol_mg_l` = **0,41 mg/L** di udara bersih (teoretis 0,40),
+> `sensor_ok.mq3=true`, dan fallback purge **berhenti otomatis**
 > (0 event purge dalam 130 s pengamatan) karena otomasi alkohol mengambil alih.
 >
 > Ambang nyata dengan R0 tersebut:
@@ -224,8 +241,23 @@ Aturan:
 > ```
 >
 > Nilai `ph` 4,93 berasal dari kalibrasi contoh PRD, `ethanol_mg_l` 0,38–0,42
-> dari R0 183,1 kΩ. Selama 65 s pengamatan tidak ada event `valve.changed`
+> dari `ratio` udara bersih (R0 = Rs; skala `Rs` berubah 2 Des 2026 tetapi
+> `ratio` tetap 1,0). Selama 65 s pengamatan tidak ada event `valve.changed`
 > palsu maupun purge palsu — otomasi idle dengan benar.
+>
+> **Koreksi parameter 2 Des 2026 (dari pemilik alat).**
+>
+> | Parameter | Sebelum | Sesudah | Dasar |
+> |---|---|---|---|
+> | `rl_kohm` | 10,0 (asumsi) | **1,0** | multimeter, daya lepas |
+> | `r0_kohm` | 183,1 | **18,31** | `Rs` dihitung ulang dengan RL 1,0 kΩ |
+> | `calibration.ph` | 3,04/4,01 & 2,53/6,86 (contoh PRD) | **2,500/7,00** & **2,679/6,00** | titik 1 ukur buffer pH 7; titik 2 dari slope asumsi |
+> | `i2c_level_shifter` | `true` (hardcoded) | **`false`** | rangkaian aktual tanpa shifter |
+>
+> Estimasi alkohol di udara bersih **tetap 0,4 mg/L** dan ambang tegangan
+> (0,338 V / 0,470 V / 0,720 V) **tidak berubah**. Belum diuji ulang dengan uap
+> alkohol setelah perubahan ini; uji lama tetap sah untuk `ratio` karena
+> pergeseran `RL` menghapus dirinya sendiri.
 
 ### M1.3 WiFi, NTP, MQTT
 - [x] WiFi reconnect backoff 1→2→5→10→30 s
@@ -368,8 +400,10 @@ Aturan:
 > | Duplikat `msg_id` | 0 dari 26 record replay ✔ |
 >
 > Respons 3,5× baseline menunjukkan sensitivitas MQ-3 **bukan** masalah pada
-> unit ini; yang sebelumnya gagal murni konektor. Ambang hasil R0 = 183,1 kΩ
-> terbukti tepat: buka di 0,470 V, tutup di 0,338 V, baseline 0,259 V.
+> unit ini; yang sebelumnya gagal murni konektor. Ambang hasil R0 = Rs udara
+> bersih (18,31 kΩ dengan RL 1,0 kΩ) terbukti tepat: buka di 0,470 V, tutup di
+> 0,338 V, baseline 0,259 V. **Angka ambang ini tidak berubah** setelah RL
+> dikoreksi, karena `RL` saling menghapus di `ratio`.
 >
 > Uji dengan injeksi `SIM` tetap dipertahankan sebagai regresi cepat:
 > `SIM 5.0` → buka, `max_open_s` memotong di 120 s, `SIM OFF` → purge jalan.
@@ -797,14 +831,15 @@ Aturan:
 >
 > Config aktif alat dibaca lewat perintah serial `CFG` **tanpa reset** (reset
 > akan menghapus ring buffer). Ditemukan 3 selisih nyata DB vs alat:
-> `config_version` 1 vs 39, `calibration.mq3.r0_kohm` null vs **183,1**,
-> `calibration.mq3.calibrated_at` null vs epoch `1795793346`. Semua diselaraskan
-> dengan `tools/sync-device-config.py --apply`; verifikasi ulang menyatakan
-> "Database sudah selaras dengan alat" (41 field cocok).
+> `config_version` 1 vs 39, `calibration.mq3.r0_kohm` null vs **183,1**
+> (nilai saat itu, **dikoreksi menjadi 18,31 kΩ pada 2 Des 2026** setelah RL
+> terukur 1,0 kΩ), `calibration.mq3.calibrated_at` null vs epoch `1795793346`.
+> Semua diselaraskan dengan `tools/sync-device-config.py --apply`; verifikasi
+> ulang menyatakan "Database sudah selaras dengan alat" (41 field cocok).
 >
 > Dua bug kontrak ikut diperbaiki:
 > 1. `DEFAULT_CONFIG` backend memakai `r0_kohm: null`, padahal alat nyata
->    memakai 183,1 kΩ sejak config v33. Device baru dari seed akan mendapat
+>    memakai nilai terukur sejak config v33. Device baru dari seed akan mendapat
 >    otomasi alkohol **nonaktif** secara keliru. Kini default memakai nilai
 >    nyata + `status: estimated_air_clean`.
 > 2. Tipe `calibrated_at` salah: backend memakai ISO string (sesuai contoh
@@ -1031,7 +1066,7 @@ Aturan:
 > | Grafik | 5 baris small-multiples, sumbu-X bersama, `connectNulls={false}`; 1J/6J/24J → raw/1m/5m; badge `RESOLUSI DITURUNKAN` bila `coarsened` |
 > | Panel katup | mode AUTO/MANUAL, posisi OPEN/CLOSED, ambang buka/tutup, alasan transisi terakhir dari event `valve.changed` |
 > | Konfirmasi katup | dialog "Buka katup sekarang?" sebelum kirim |
-> | Drawer | kalibrasi pH 2 titik + `ph_v` live + pH hitung, MQ-3 (R0/RL/Vcc + `mq3_v` live), 9 ambang, 7 parameter katup + purge |
+> | Drawer | kalibrasi pH (2 titik atau 1 titik + slope) + `ph_v` live + pH hitung, MQ-3 (R0/RL/Vcc + `mq3_v` live), 9 ambang, 7 parameter katup + purge |
 > | Riwayat | tabel 5 kolom sensor + katup + buffered, **tanpa tombol CSV** (PRD §3.2) |
 > | Footer | "1 SAMPEL / 10 S" (bukan 300 S) — **dihapus 30 Nov 2026**, lihat `CONVENTIONS.md` |
 > | Fallback polling | WS diblokir → badge `POLL 10S`, data tetap segar, grafik tetap tampil |
@@ -1097,6 +1132,11 @@ Aturan:
 - [x] Hapus mock/seed dari jalur produksi
 - [x] Data seed tetap tersedia sebagai fallback demo
 - [ ] Kalibrasi & verifikasi sensor dengan alat ukur pembanding (menunggu buffer pH)
+  > **Status 2 Des 2026:** kalibrasi pH dijalankan **satu titik** (buffer pH 7,
+  > `v1 = 2,500 V`) + slope asumsi 0,179 V/pH. Akurasi absolut belum
+  > terverifikasi dengan buffer 4,01/6,86 asli, jadi item ini tetap `[ ]`.
+  > Uji pembanding berikutnya: rendam probe di buffer 4,01 lalu bandingkan
+  > `ph` dashboard dengan 4,01 (target ±0,1).
 
 **AC:** data alat nyata muncul ≤ 2 detik setelah publish.
 
@@ -1178,6 +1218,8 @@ Aturan:
 - [ ] Uji offline 30 menit dan 1 jam
 - [ ] Power loss saat katup terbuka → katup tertutup
 - [ ] 5 klien dashboard bersamaan
+- [ ] **Risiko terbuka (2 Des 2026):** ukur SDA/SCL idle; pasang level shifter atau pindah ADS VDD ke 3,3 V + pembagi MQ-3 (`HARDWARE.md` §4)
+- [ ] Verifikasi kalibrasi pH satu titik terhadap buffer 4,01 asli (target ±0,1)
 
 **AC:** seluruh kriteria PRD §15 lulus atau tercatat sebagai known issue.
 

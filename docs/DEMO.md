@@ -19,8 +19,8 @@ Target: demo end-to-end **< 3 menit** tanpa henti di tengah jalan, plus rencana 
 - [ ] `last_seen_at` di dashboard < 30 detik
 - [ ] Semua 5 sensor mengirim nilai (bukan `null`)
 - [ ] Katup dalam mode AUTO dan tertutup
-- [ ] MQ-3 sudah burn-in dan R0 terisi
-- [ ] pH sudah dikalibrasi ≤ 2 minggu lalu
+- [ ] MQ-3 sudah burn-in dan R0 terisi (unit ini `rl_kohm` 1,0 kΩ, `r0_kohm` 18,31 kΩ)
+- [ ] pH sudah dikalibrasi ≤ 2 minggu lalu (unit ini satu titik buffer 7, slope asumsi 0,179 V/pH)
 
 ### Jaringan
 - [ ] WiFi lokasi stabil; catat RSSI
@@ -52,6 +52,11 @@ Target: demo end-to-end **< 3 menit** tanpa henti di tengah jalan, plus rencana 
 | 1:00 | Dekatkan kapas beralkohol ke MQ-3 | Nilai alkohol naik, tren terlihat |
 | 1:20 | Tunggu 3 sampel | Katup **terbuka otomatis**, status `OPEN` + `AUTO` |
 | 1:40 | Jauhkan kapas | Alkohol turun, katup tertutup otomatis |
+
+> Pada unit 2 Des 2026 aktuator yang bergerak adalah **kipas DC** lewat relay,
+> bukan solenoid. Istilah "katup" dipertahankan karena kontrak data
+> (`valve.state`/`valve.mode`) tidak berubah. Sebut ini saat presentasi agar
+> tidak dianggap alat tidak sesuai rancangan.
 | 2:00 | Klik **Buka** manual → konfirmasi | Status `MANUAL` + `OPEN`, ACK diterima |
 | 2:15 | Klik **AUTO** | Kembali ke mode otomatis |
 | 2:30 | Buka drawer pengaturan | Kalibrasi pH, R0, ambang, parameter katup |

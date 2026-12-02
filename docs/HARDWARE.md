@@ -41,8 +41,8 @@ Dokumen ini jadi acuan tunggal saat merakit dan men-debug alat. Semua nilai meng
 | DHT22 data | 15 | Input | Pull-up 10 kΩ ke 3,3 V |
 | DS18B20 data | 16 | Input/Output | Pull-up 4,7 kΩ ke 3,3 V |
 | Relay / katup | 17 | Output | Low-trigger; default HIGH = tertutup |
-| I2C SDA | 21 | I/O | Ke ADS1115 lewat level shifter |
-| I2C SCL | 22 | I/O | Ke ADS1115 lewat level shifter |
+| I2C SDA | 21 | I/O | Ke ADS1115 langsung (tanpa level shifter) — lihat §4 |
+| I2C SCL | 22 | I/O | Ke ADS1115 langsung (tanpa level shifter) — lihat §4 |
 | LED status | 2 | Output | Onboard |
 | ADS1115 A0 | — | Analog in | Diagnostik opsional |
 | ADS1115 A1 | — | Analog in | Diagnostik opsional |
@@ -73,12 +73,11 @@ flowchart TB
     DHT["DHT22"] --> G15
     DS["DS18B20"] --> G16
     G17 --> RLY["Relay module"]
-    RLY --> SOL["Solenoid 12 V"]
-    P12 --> SOL
+    RLY --> FAN["Kipas / katup 12 V"]
+    P12 --> FAN
 
-    SDA --> LS["Level shifter BSS138"]
-    SCL --> LS
-    LS --> ADS["ADS1115 (VDD 5 V)"]
+    SDA --> ADS["ADS1115 (VDD 5 V)<br/>aktual: tanpa shifter"]
+    SCL --> ADS
     P5 --> ADS
     PH["Modul pH"] --> ADS
     MQ["MQ-3"] --> ADS
@@ -119,6 +118,34 @@ ads.setGain(GAIN_TWOTHIRDS);   // Opsi A
 // ads.setGain(GAIN_ONE);      // Opsi B
 ```
 
+### Keadaan rangkaian aktual (2 Des 2026)
+
+Rangkaian yang dipakai saat ini **VDD 5 V tanpa level shifter** — kombinasi yang
+dilarang oleh aturan di atas.
+
+```text
+expansion (5V/GND) ── breadboard ── ADS1115 VDD/GND
+ADS1115 SDA/SCL ───────────────── ESP32 GPIO21/22   ← tanpa shifter, 5 V
+```
+
+Modul ADS1115 menarik SDA/SCL ke VDD lewat pull-up internal, jadi kedua pin
+berada di **5 V** saat idle. Batas absolut GPIO ESP32 adalah 3,6 V.
+
+| Fakta | Nilai |
+|---|---|
+| `ads1115_vdd` di config | 5.0 |
+| `i2c_level_shifter` di config | **false** (sejak 2 Des 2026) |
+| Tegangan SDA/SCL idle terukur | **belum diukur** |
+| Dampak | pin GPIO21/22 berisiko rusak permanen; kegagalannya bisa muncul sebagai I2C mati mendadak |
+
+**Pilih salah satu sebelum alat dipakai lama atau dipakai demo:**
+
+1. Pasang level shifter BSS138 (Opsi A) — tidak ada perubahan firmware.
+2. Pindah VDD ADS ke 3,3 V (Opsi B) — tambahkan pembagi 2:1 di AOUT MQ-3 dan
+   set `mq3_divider_ratio: 2.0` lewat config; pH tidak perlu pembagi.
+
+Sampai itu dilakukan, catat status ini sebagai **risiko terbuka** di laporan.
+
 ---
 
 ## 5. Wiring detail
@@ -144,17 +171,22 @@ Jeda antar pembacaan minimal 2 detik.
 
 Probe waterproof dimasukkan ke must. Hindari kabel terekat ke logam panas.
 
-### 5.3 ADS1115 + level shifter
+### 5.3 ADS1115 (wiring aktual: tanpa level shifter)
 
 | ADS1115 | Ke |
 |---|---|
-| VDD | 5 V |
+| VDD | 5 V (expansion board) — **risiko, lihat §4** |
 | GND | GND (common dengan ESP32) |
-| SDA | HV2 level shifter |
-| SCL | HV1 level shifter |
+| SDA | GPIO21 **langsung** |
+| SCL | GPIO22 **langsung** |
 | ADDR | GND (0x48) |
-| A2 | Output modul pH |
-| A3 | Output MQ-3 |
+| A2 | Output modul pH (PO) |
+| A3 | Output MQ-3 (AO) |
+
+Modul: **J&BT I2C ADS1115 ADC-PGA** (chip `B179`), gain `GAIN_TWOTHIRDS`.
+
+Bila memilih memasang level shifter (Opsi A), sisipkan BSS138 seperti tabel
+berikut:
 
 | Level shifter | Ke |
 |---|---|
@@ -173,24 +205,27 @@ Probe waterproof dimasukkan ke must. Hindari kabel terekat ke logam panas.
 
 | Modul pH | Ke |
 |---|---|
-| VCC | 5 V |
-| GND | GND |
-| AOUT (PO) | ADS A2 |
+| V+ | 5 V lewat breadboard |
+| G (GND) | GND |
+| PO (AOUT) | ADS A2 — **langsung**, tanpa pembagi |
 | BNC | Probe pH |
 
-Output terukur **2,50 V pada pH 7** (bukan 3,00 V). Di rentang fermentasi (pH 3,8–5,5) output sekitar 2,5–3,3 V.
+Output terukur **2,500 V pada pH 7** (bukan 3,00 V). Di rentang fermentasi
+(pH 3,8–5,5) output sekitar 2,5–3,3 V. Masih di bawah batas 3,5 V firmware,
+jadi aman untuk ADS VDD 5 V maupun 3,3 V.
 
 ### 5.5 MQ-3
 
 | MQ-3 | Ke |
 |---|---|
-| VCC | 5 V |
+| VCC | 5 V lewat breadboard |
 | GND | GND |
-| AOUT | ADS A3 (langsung, gain TWOTHIRDS) |
+| AO (AOUT) | ADS A3 — **langsung**, tanpa pembagi (gain TWOTHIRDS) |
 | DOUT | Tidak dipakai |
 
 - Heater mengonsumsi ±150 mA; beri waktu burn-in 24–48 jam.
-- Jika memakai Opsi B, tambahkan pembagi 2:1 di AOUT.
+- `RL` modul unit ini **1,0 kΩ** (bukan 10 kΩ) — lihat §7.1.
+- Jika memakai Opsi B (ADS VDD 3,3 V), tambahkan pembagi 2:1 di AO.
 
 ### 5.6 Relay + solenoid
 
@@ -208,9 +243,34 @@ Output terukur **2,50 V pada pH 7** (bukan 3,00 V). Di rentang fermentasi (pH 3,
 - **Dioda flyback** 1N4007 paralel dengan solenoid (katoda ke +12 V).
 - GND adaptor 12 V **tidak** disatukan dengan GND logika kecuali relay optocoupler memerlukannya; ikuti modul.
 
+### 5.7 Topologi rangkaian aktual (2 Des 2026)
+
+Urutan perakitan yang dipakai pemilik alat. Expansion board menyediakan 5 V/GND
+dan pin GPIO; breadboard menjadi titik sambung.
+
+| Dari | Ke | Keterangan |
+|---|---|---|
+| Expansion `5V`/`GND` | Breadboard `+`/`−` | rel daya |
+| Breadboard `+`/`−` | ADS1115 `VDD`/`GND` | **VDD 5 V**, tanpa level shifter |
+| Breadboard `D22`/`D21` | ADS1115 `SCL`/`SDA` | langsung ke GPIO22/21 |
+| Modul pH `V+`/`G`/`PO` | Breadboard `+`/`−` / ADS `A2` | PO langsung, tanpa pembagi |
+| MQ-3 `VCC`/`GND`/`AO` | Breadboard `+`/`−` / ADS `A3` | AO langsung, tanpa pembagi |
+| DHT22 `+`/`−`/`OUT` | Expansion `+`/`−`/`D15` | pull-up 10 kΩ |
+| DS18B20 `merah`/`hitam`/`kuning` | Breadboard `+`/`−` / Expansion `D16` | pull-up 4,7 kΩ **sudah dipasang** |
+| Relay `VCC`/`GND`/`IN1`/`COM` | Breadboard `+`/`−`/`D17`/`+` | low-trigger |
+| Kipas `merah`/`hitam` | Relay `NO` / Breadboard `−` | beban 12 V |
+
+> **Beban yang dikendalikan adalah kipas, bukan solenoid.** Firmware dan
+> dokumentasi memakai istilah "katup", tetapi aktuator lapangan saat ini kipas
+> DC. Logika fail-closed tetap sama: relay `HIGH` saat boot = kipas mati.
+
+Dua hal yang tidak tertutup oleh tabel ini dan harus diselesaikan sebelum alat
+dipakai lama: (a) VDD 5 V tanpa shifter (§4), (b) dioda flyback pada beban
+induktif — kipas DC juga induktif walau lebih ringan daripada solenoid.
+
 ---
 
-## 6. Kalibrasi pH (2 titik)
+## 6. Kalibrasi pH
 
 ### 6.1 Kenapa 2 titik
 
@@ -224,12 +284,12 @@ pH = pH1 + (V1 - V) * (pH2 - pH1) / (V1 - V2)
 
 ### 6.2 Persiapan
 
-1. Pastikan ADS1115 dan level shifter terpasang benar, gain `GAIN_TWOTHIRDS`.
+1. Pastikan ADS1115 terpasang dan gain `GAIN_TWOTHIRDS` (lihat §4 soal shifter).
 2. Nyalakan alat, sambungkan Serial Monitor 115200.
 3. Siapkan air suling (atau air mineral), buffer 4,01, buffer 6,86, dan tisu lembut.
 4. Jangan menuang buffer bekas kembali ke botol.
 
-### 6.3 Prosedur
+### 6.3 Prosedur dua titik (paling akurat)
 
 1. Bilas probe dengan air suling, keringkan dengan tisu.
 2. Celupkan probe ke buffer **4,01**. Aduk perlahan, tunggu 30–60 detik.
@@ -248,11 +308,36 @@ Contoh (nilai tipikal, **ganti dengan hasil ukur**):
 | 6,86 | 6,86 | 2,53 V |
 | 7,00 | 7,00 | 2,50 V |
 
+### 6.3a Prosedur satu titik + slope asumsi (dipakai 2 Des 2026)
+
+Dipakai bila hanya buffer pH 7 yang tersedia. Titik 1 adalah hasil ukur nyata;
+titik 2 **bukan** hasil ukur, melainkan diturunkan dari slope asumsi supaya
+kontrak dua titik tetap terpenuhi.
+
+| Langkah | Nilai |
+|---|---|
+| Celup probe di buffer pH 7, tunggu stabil, catat A2 | `V1 = 2,500 V`, `pH1 = 7,00` |
+| Pilih slope asumsi (titik tengah 0,15–0,22) | `0,179 V/pH` |
+| Titik 2 turunan: `V1 + slope × 1 pH` | `V2 = 2,679 V`, `pH2 = 6,00` |
+
+Kirim lewat drawer pengaturan (centang **Satu titik (buffer pH 7)**) atau:
+
+```json
+{"calibration":{"ph":{"v1":2.5,"ph1":7.0,"v2":2.679,"ph2":6.0}}}
+```
+
+**Batasan:** akurasi absolut hanya sebaik asumsi slope. Error 0,01 V/pH pada
+kemiringan sudah menggeser pembacaan sekitar 0,25 pH di ujung bawah rentang
+fermentasi. Titik 2 turunan jangan dilaporkan sebagai buffer 6,00. Catatan
+keputusan ada di `CONVENTIONS.md` §10.
+
 ### 6.4 Setelah kalibrasi
 
 - Simpan probe di larutan KCl 3 M, jangan biarkan kering.
 - Kalibrasi ulang setiap kali wiring/gain ADS berubah, atau tiap 2–4 minggu.
 - Jika slope di luar 0,15–0,22 V/pH, curigai probe kotor/rusak.
+- Setelah buffer 4,01 & 6,86 tersedia, **ganti** kalibrasi satu titik dengan dua
+  titik asli; titik turunan tidak perlu dipertahankan.
 
 ### 6.5 Gejala & arti
 
@@ -277,7 +362,8 @@ ethanol_mg_l = a * pow(ratio, b)
 ```
 
 - `a = 0.4`, `b = -1.43` (kurva datasheet modul; verifikasi bila perlu).
-- `RL` umumnya 10 kΩ — **cek modul Anda**.
+- `RL` modul unit ini **1,0 kΩ** (terukur multimeter 2 Des 2026). Nilai ini
+  **bukan** default 10 kΩ — jangan menyalin angka dari modul lain.
 - `R0` adalah resistansi sensor di udara referensi, bukan angka placeholder.
 
 ### 7.2 Burn-in
@@ -311,12 +397,20 @@ ethanol_mg_l = a * pow(ratio, b)
 | `Vout` median | **0,2590 V** |
 | stdev | 0,0010 V (0,4%) |
 | drift | −0,0085 V/jam |
-| `Rs` | **183,1 kΩ** |
-| `R0` dipakai (estimasi udara bersih) | **183,1 kΩ** |
+| `RL` modul (multimeter, 2 Des 2026) | **1,0 kΩ** |
+| `Rs` | **18,31 kΩ** |
+| `R0` dipakai (estimasi udara bersih) | **18,31 kΩ** |
 
-`R0` dikirim sebagai config v33 (`r0_kohm: 183.1`, `status: estimated_air_clean`)
-dan tersimpan di NVS. `ethanol_mg_l` di udara bersih = **0,41 mg/L** (teoretis
-0,40), `sensor_ok.mq3 = true`, fallback purge berhenti otomatis.
+`R0` dikirim sebagai config (`r0_kohm: 18.31`, `rl_kohm: 1.0`,
+`status: estimated_air_clean`) dan tersimpan di NVS. `ethanol_mg_l` di udara
+bersih = **0,41 mg/L** (teoretis 0,40), `sensor_ok.mq3 = true`, fallback purge
+berhenti otomatis.
+
+> **Koreksi 2 Des 2026.** Angka `183,1 kΩ` yang dipakai sejak 27 Nov berasal
+> dari asumsi `RL = 10 kΩ`. Setelah `RL` diukur langsung (1,0 kΩ), `Rs` dan
+> `R0` harus dibagi sepuluh. **Estimasi alkohol dan semua ambang tegangan tidak
+> berubah**, karena `RL` muncul di `Rs` dan `R0` sekaligus sehingga saling
+> menghapus pada `ratio = Rs/R0`. Yang berubah hanya skala `Rs`.
 
 Ambang hasil kalibrasi ini:
 
@@ -394,7 +488,7 @@ berventilasi. Jangan meneteskan alkohol ke solenoid/relay.
 | Gas menumpuk | Relief valve mekanis + `max_open_s` 120 detik |
 | Katup macet terbuka | Fail-closed saat boot/error; uji 100 siklus |
 | Solenoid rusak | Dioda flyback; jangan lepas saat menyala |
-| Pin ESP32 rusak | Level shifter I2C; input analog ≤ VDD + 0,3 V |
+| Pin ESP32 rusak | Level shifter I2C; input analog ≤ VDD + 0,3 V. **Rangkaian 2 Des 2026 belum memakai shifter** — lihat §4 |
 | Brownout saat relay aktif | Catu 5 V ≥ 2 A + kapasitor 1000 µF |
 | Korsleting 12 V | Sekring 1 A pada jalur solenoid |
 | Probe pH kering | Simpan di KCl; probe kering jadi lambat/rusak |
@@ -406,7 +500,8 @@ Saat pengujian katup, arahkan outlet gas ke area berventilasi dan jauhkan dari a
 ## 9. Checklist sebelum alat dinyalakan
 
 - [ ] GND ESP32, ADS, sensor, dan catu 5 V tersambung common
-- [ ] Level shifter terpasang (bila ADS VDD 5 V)
+- [ ] **Level shifter terpasang bila ADS VDD 5 V** — pada rangkaian 2 Des 2026
+      **BELUM**, jadi pin GPIO21/22 berisiko; selesaikan §4 lebih dulu
 - [ ] ADS1115 terdeteksi di `0x48`
 - [ ] Pull-up DHT22 10 kΩ dan DS18B20 4,7 kΩ terpasang
 - [ ] Dioda flyback solenoid terpasang dengan polaritas benar

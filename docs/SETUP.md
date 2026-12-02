@@ -405,7 +405,7 @@ podman exec -it kopi-mosquitto mosquitto_sub -h 127.0.0.1 -t 'kopi/v1/#' -v
 # 2. Kirim config valid (retained) — harus dibalas config/ack applied
 podman exec kopi-mosquitto mosquitto_pub -h 127.0.0.1 -t 'kopi/v1/fermenter-01/config' -m '{
   "schema":1,"version":7,
-  "calibration":{"ph":{"v1":3.040,"ph1":4.01,"v2":2.530,"ph2":6.86}},
+  "calibration":{"ph":{"v1":2.500,"ph1":7.00,"v2":2.679,"ph2":6.00}},
   "valve":{"open_threshold":1.0,"close_threshold":0.6}
 }'
 
@@ -430,7 +430,9 @@ Hasil yang diharapkan: telemetry tiap 10 s sesuai PRD §12.2, `heartbeat` tiap
 ### 5.7 Uji uap alkohol (M1.5)
 
 Prosedur lengkap ada di [`docs/HARDWARE.md`](HARDWARE.md) §7.5. Target tegangan
-untuk R0 = 183,1 kΩ: sinyal naik di **0,338 V**, katup **buka di 0,470 V**.
+untuk R0 = Rs udara bersih (**18,31 kΩ** dengan RL 1,0 kΩ): sinyal naik di
+**0,338 V**, katup **buka di 0,470 V**. Angka ini sama dengan versi lama karena
+`RL` saling menghapus pada `ratio = Rs/R0`.
 
 ```bash
 # Jendela A: log + nilai mq3_v live
@@ -646,9 +648,35 @@ buffer 360 record. Sumber kebenaran adalah alat, karena config aktif ada di NVS
 firmware. Field PRD yang tidak dikirim balik firmware
 (`calibration.mq3.status`) dipertahankan, tidak dihapus.
 
+> Skrip ini **tidak** bisa dipakai untuk mengirim config baru ke alat: ia hanya
+> menulis ke database dari config alat. Untuk mengirim nilai baru (mis. `RL`
+> 1,0 kΩ dan `R0` 18,31 kΩ setelah koreksi 2 Des 2026), gunakan
+> `PUT /api/config` di §6.5a.
+
 > `calibration.*.calibrated_at` memakai **epoch detik (integer)**, bukan string
 > ISO. Firmware mengabaikan string ISO dan menyimpannya sebagai `null`. Lihat
 > CONVENTIONS §10.
+
+### 6.5a Menyimpan calibration ke NVS alat (2 Des 2026)
+
+Config yang benar-benar berlaku ada di NVS firmware. Setelah RL dikoreksi
+(10 kΩ → **1,0 kΩ**, `R0` → **18,31 kΩ**) dan kalibrasi pH satu titik dipakai,
+alat harus menerima config baru. Tanpa ini, DB benar tetapi alat masih memakai
+angka lama.
+
+```bash
+curl -s -X PUT localhost:3000/api/config -H 'Content-Type: application/json' -d '{
+  "calibration": {
+    "ph":  {"v1": 2.500, "ph1": 7.00, "v2": 2.679, "ph2": 6.00},
+    "mq3": {"rl_kohm": 1.0, "r0_kohm": 18.31}
+  }
+}' | jq '{version, status}'
+```
+
+Tunggu `status: "applied"` (ACK alat, ≤ 30 s), lalu verifikasi dengan
+`python3 tools/sync-device-config.py` — harus melaporkan tidak ada selisih.
+Angka `rl_kohm`/`r0_kohm` di atas khusus unit ini; jangan disalin ke modul lain
+tanpa mengukur RL-nya.
 
 ### 6.6 Format error & waktu
 
@@ -873,9 +901,9 @@ Saat mematikan: hentikan backend/frontend (`Ctrl+C`), lalu `docker compose down`
 | MQTT `Connection refused` | Broker belum siap atau host salah | `docker compose ps`, cek `MQTT_HOST` = IP host, bukan `localhost` |
 | MQTT `not authorized` | Username/password/ACL salah | Cek kredensial di `config.h` dan konfigurasi broker |
 | DHT22 `NaN` | Pull-up hilang / timing | Pasang pull-up 10k, beri jeda ≥ 2 s antar pembacaan |
-| ADS1115 tidak terdeteksi | Wiring/level shifter/alamat salah | Cek SDA/SCL, VDD, `ADDR`→GND (0x48), scan I2C |
+| ADS1115 tidak terdeteksi | Wiring/alamat salah (unit ini tanpa level shifter) | Cek SDA/SCL, VDD, `ADDR`→GND (0x48), scan I2C |
 | pH terbaca ~6,7 saat buffer 4,0 | Konstanta lama `3.00 V` @ pH 7 | Kalibrasi 2 titik; lihat `docs/HARDWARE.md` |
-| Alkohol selalu 0 / aneh | MQ-3 belum burn-in atau R0 placeholder | Burn-in 24–48 jam, isi R0 hasil kalibrasi |
+| Alkohol selalu 0 / aneh | MQ-3 belum burn-in, R0 placeholder, atau `RL` salah | Burn-in 24–48 jam; ukur `RL` (unit ini **1,0 kΩ**), isi R0 hasil kalibrasi |
 | Dashboard tidak update | WebSocket putus | Cek log backend; frontend fallback polling 10 detik |
 
 ---
