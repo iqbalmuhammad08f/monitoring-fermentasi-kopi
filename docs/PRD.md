@@ -439,7 +439,10 @@ Mode `AUTO` adalah default. Aturan dijalankan firmware:
 
 ## 10. Aturan Bisnis & Parameter Default
 
-> Semua angka adalah **nilai awal untuk demo**, bukan klaim agronomis. Wajib divalidasi dengan literatur/dosen dan hasil kalibrasi.
+> Semua angka adalah **nilai awal**, bukan klaim agronomis. Parameter yang punya
+> rujukan sudah diturunkan dari literatur laporan akhir ([1]–[3]); sisanya tetap
+> asumsi dan ditandai di §10.2. Wajib divalidasi dengan dosen dan hasil
+> kalibrasi lapangan.
 
 ### 10.1 Konversi sensor
 
@@ -492,27 +495,42 @@ ethanol_mg_l = a * pow(ratio, b)
 
 ### 10.2 Ambang default
 
-| Parameter | Nilai awal | Satuan |
-|---|---|---|
-| Suhu must min / max | 18 / 30 | °C |
-| Suhu udara min / max | 18 / 32 | °C |
-| Kelembaban min / max | 60 / 90 | % |
-| pH min / max | 3,8 / 5,5 | pH |
-| Alkohol tinggi (badge) | 2,0 | mg/L (estimasi) |
-| `open_threshold` katup | 1,0 | mg/L |
-| `close_threshold` katup | 0,6 | mg/L |
-| `open_confirm_samples` | 3 | sampel |
-| `close_confirm_samples` | 3 | sampel |
-| `max_open_s` | 120 | detik |
-| `min_closed_s` | 60 | detik |
-| `manual_override_max_min` | 60 | menit |
-| `fallback_purge_enabled` | true | — |
-| `fallback_purge_interval_s` | 600 | detik |
-| `fallback_purge_duration_s` | 30 | detik |
-| Interval publish | 10 | detik |
-| Heartbeat | 30 | detik |
+Angka default dipilih dari literatur yang dipakai laporan akhir (rujukan di
+`docs/Laporan-Akhir-IoT-Agro.docx`) bila tersedia; parameter tanpa rujukan tetap
+merupakan asumsi dan ditandai di kolom Sumber. Ambang sensor **tidak**
+menggerakkan katup — nilai ini hanya menentukan sorotan kartu di dashboard.
+Logika katup memakai `open_threshold`/`close_threshold` dan parameter waktu di
+bawahnya.
+
+| Parameter | Nilai awal | Satuan | Sumber |
+|---|---|---|---|
+| Suhu must min / max | **24 / 30** | °C | [2] 20–30 °C, kritis > 30 °C; [3] terkontrol 24–32 °C |
+| Suhu udara min / max | 18 / 32 | °C | asumsi konteks lingkungan (tidak dirujuk literatur) |
+| Kelembaban min / max | 60 / 90 | % | asumsi; RH tidak dibahas literatur, tetapi memengaruhi MQ-3 |
+| pH min / max | **3,9 / 5,4** | pH | [1] lendir awal 5,29–5,41, akhir 3,90–4,50 |
+| Alkohol tinggi (badge) | 2,0 | mg/L (estimasi) | spesifik alat; literatur mengukur etanol di dalam biji |
+| `open_threshold` katup | 1,0 | mg/L | kalibrasi empiris alat (baseline 0,4; buka pada 1,17 saat uji uap) |
+| `close_threshold` katup | 0,6 | mg/L | kalibrasi empiris alat (tutup pada 0,47 saat uji uap) |
+| `open_confirm_samples` | 3 | sampel | rekayasa (anti-osilasi) |
+| `close_confirm_samples` | 3 | sampel | rekayasa (anti-osilasi) |
+| `max_open_s` | 120 | detik | rekayasa; alasan membatasi udara masuk dirujuk [2] |
+| `min_closed_s` | 60 | detik | rekayasa (anti-osilasi) |
+| `manual_override_max_min` | 60 | menit | rekayasa |
+| `fallback_purge_enabled` | true | — | rekayasa |
+| `fallback_purge_interval_s` | 600 | detik | rekayasa |
+| `fallback_purge_duration_s` | 30 | detik | rekayasa |
+| Interval publish | 10 | detik | rekayasa |
+| Heartbeat | 30 | detik | rekayasa |
 
 Validasi: `0 < close_threshold < open_threshold`, `max_open_s ≥ 10`, `min_closed_s ≥ 10`, `open_confirm_samples ≥ 1`.
+
+> **Catatan validasi lapangan 2 Des 2026.** Data alat nyata menunjukkan pH
+> stabil di **≈6,0** (rentang 5,0–6,99), bukan 4–5. Penyebabnya kalibrasi pH
+> masih satu titik dengan slope asumsi, dan probe belum diverifikasi dengan
+> buffer 4,01/6,86. Selama itu belum dilakukan, kartu pH akan terus disorot
+> "di luar rentang" meskipun alat bekerja benar. Ambang **tidak** dilonggarkan
+> untuk menyembunyikan hal ini; yang perlu diperbaiki adalah kalibrasinya
+> (M4.2).
 
 ### 10.3 State machine katup
 
@@ -700,10 +718,10 @@ ACK:
     "mq3": { "r0_kohm": 18.31, "rl_kohm": 1.0, "vcc": 5.0, "a": 0.4, "b": -1.43, "calibrated_at": 1795793346, "status": "estimated_air_clean" }
   },
   "thresholds": {
-    "suhu_must_min": 18, "suhu_must_max": 30,
+    "suhu_must_min": 24, "suhu_must_max": 30,
     "suhu_udara_min": 18, "suhu_udara_max": 32,
     "kelembaban_min": 60, "kelembaban_max": 90,
-    "ph_min": 3.8, "ph_max": 5.5,
+    "ph_min": 3.9, "ph_max": 5.4,
     "ethanol_high": 2.0
   },
   "valve": {
@@ -1009,7 +1027,11 @@ Dokumentasi M0 yang sudah tersedia: `README.md`, `docs/SETUP.md`, `docs/HARDWARE
    *Belum dicatat*; yang diketahui hanya 2,500 V @ pH 7.
 3. ~~**Nilai RL modul MQ-3**~~ → **1,0 kΩ** (multimeter, 2 Des 2026).
 4. ~~**Sudah berapa lama MQ-3 burn-in?**~~ → **≥ 24 jam** (27 Nov 2026).
-5. **Nilai ambang** — pakai default §10.2 atau ada acuan dosen/literatur?
+5. ~~**Nilai ambang**~~ → **diselaraskan 3 Des 2026.** Ambang sensor yang punya
+   rujukan diturunkan dari literatur laporan ([1]–[3]): suhu must 24/30 °C,
+   pH 3,9/5,4. Suhu udara, RH, dan ambang alkohol tetap asumsi/spesifik alat
+   dan ditandai di §10.2. `ph_max` alat yang sempat 5,7 (sisa uji M4.1)
+   dikembalikan ke nilai default.
 6. **Deadline** — asumsi 4 minggu; sesuaikan bila berbeda.
 7. **Akses VPS & domain** — kapan tersedia?
 8. **Basic Auth reverse proxy** — perlu dipasang untuk demo publik?

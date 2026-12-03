@@ -1211,6 +1211,13 @@ Aturan:
 > `MQTT_DEVICE_PASSWORD` di `.env` VPS **wajib sama** dengan `config.h` alat — ini penyebab
 > kegagalan connect paling sering. Naikkan `FIRMWARE_VERSION` ke `1.2.0` saat mengubah ini.
 
+> **Ambang sensor diselaraskan dengan literatur (3 Des 2026).** Suhu must
+> 18/30 → **24/30 °C** dan pH 3,8/5,5 → **3,9/5,4**, mengikuti rujukan [1]–[3]
+> di laporan akhir. Suhu udara, RH, dan ambang alkohol tetap asumsi/spesifik
+> alat. `ph_max` alat yang sempat 5,7 (sisa uji M4.1) dikembalikan. Ambang ini
+> hanya menyorot kartu dashboard, **tidak** menggerakkan katup. Rincian dan
+> alasan: PRD §10.2 dan CONVENTIONS §10.
+
 ### M4.2 Pengujian
 - [ ] Unit: konversi pH/MQ-3, state machine katup, validasi config, dedupe, downsampling
 - [ ] Integrasi: MQTT → DB → WS; replay buffer; config ACK; command timeout; LWT offline

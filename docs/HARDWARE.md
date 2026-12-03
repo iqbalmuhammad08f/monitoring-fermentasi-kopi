@@ -211,7 +211,7 @@ berikut:
 | BNC | Probe pH |
 
 Output terukur **2,500 V pada pH 7** (bukan 3,00 V). Di rentang fermentasi
-(pH 3,8–5,5) output sekitar 2,5–3,3 V. Masih di bawah batas 3,5 V firmware,
+(pH 3,9–5,4) output sekitar 2,5–3,3 V. Masih di bawah batas 3,5 V firmware,
 jadi aman untuk ADS VDD 5 V maupun 3,3 V.
 
 ### 5.5 MQ-3

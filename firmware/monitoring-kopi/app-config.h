@@ -42,14 +42,21 @@ struct Mq3Calibration {
 };
 
 struct ThresholdConfig {
-  float suhuMustMin = 18.0f;
+  // Suhu must: irisan literatur — proses 20-30 °C ([2]), terkontrol 24-32 °C
+  // ([3]), kritis > 30 °C ([2]). 24/30 dipakai agar peringatan atas sejalan
+  // dengan ambang kritis, bukan dengan batas atas percobaan inokulasi.
+  float suhuMustMin = 24.0f;
   float suhuMustMax = 30.0f;
+  // Suhu & RH udara: TIDAK ada rujukan literatur yang dipakai laporan.
+  // Nilai ini asumsi konteks lingkungan, bukan acuan proses.
   float suhuUdaraMin = 18.0f;
   float suhuUdaraMax = 32.0f;
   float kelembabanMin = 60.0f;
   float kelembabanMax = 90.0f;
-  float phMin = 3.8f;
-  float phMax = 5.5f;
+  // pH lendir: awal 5,29-5,41 dan akhir 3,90-4,50 ([1]). Batas 3,9/5,4
+  // membatasi peringatan ke rentang proses yang benar-benar teramati.
+  float phMin = 3.9f;
+  float phMax = 5.4f;
   float ethanolHigh = 2.0f;
 };
 

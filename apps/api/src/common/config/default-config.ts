@@ -140,14 +140,17 @@ export const DEFAULT_CONFIG: DeviceConfigPayload = {
     },
   },
   thresholds: {
-    suhu_must_min: 18,
+    // Suhu must 24/30: irisan [2] (proses 20-30 °C, kritis > 30 °C) dan [3]
+    // (terkontrol 24-32 °C). pH 3,9/5,4: rentang lendir teramati, awal
+    // 5,29-5,41 dan akhir 3,90-4,50 [1]. Detail: docs/PRD.md §10.2.
+    suhu_must_min: 24,
     suhu_must_max: 30,
     suhu_udara_min: 18,
     suhu_udara_max: 32,
     kelembaban_min: 60,
     kelembaban_max: 90,
-    ph_min: 3.8,
-    ph_max: 5.5,
+    ph_min: 3.9,
+    ph_max: 5.4,
     ethanol_high: 2.0,
   },
   valve: {
