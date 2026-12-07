@@ -225,6 +225,13 @@ sejak M2.5 — kredensial ada di `.env` (`MQTT_USERNAME`/`MQTT_PASSWORD`). Cara
 menjalankan lengkap, migrasi, seed, dan cek database ada di
 [`docs/SETUP.md`](docs/SETUP.md) §6.
 
+Dokumentasi REST (OpenAPI 3.1) tersedia saat backend berjalan di mode
+non-produksi: `http://localhost:3000/api/docs` (halaman HTML) dan
+`/api/docs.json` (spesifikasi mentah). Di produksi (`NODE_ENV=production`)
+kedua route **tidak terdaftar** (404). Spesifikasi ditulis tangan di
+`apps/api/src/modules/docs/openapi.document.ts`; setelah mengubah route,
+jalankan `npm run openapi:check` agar dokumen tidak menyimpang dari kode.
+
 Verifikasi:
 
 ```bash

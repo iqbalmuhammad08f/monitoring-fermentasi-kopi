@@ -500,8 +500,26 @@ curl -s 'localhost:3000/api/readings?interval=5m&from=2026-11-27T00:00:00Z' | jq
 curl -s localhost:3000/api/config | jq '.version'
 ```
 
+Dokumentasi API (OpenAPI 3.1):
+
+```bash
+# saat backend berjalan dengan NODE_ENV != production
+xdg-open http://localhost:3000/api/docs        # halaman HTML
+curl -s localhost:3000/api/docs/json | jq '.paths | keys'
+
+# penjaga drift: gagal bila ada route yang belum/masih didokumentasikan
+cd apps/api && npm run openapi:check
+```
+
 Catatan:
 
+- `/api/docs` dan `/api/docs/json` **hanya terdaftar bila `NODE_ENV != production`**
+  (lihat `app.module.ts`). Di VPS keduanya 404, jadi tidak ada permukaan tambahan.
+- Spesifikasi ada di `apps/api/src/modules/docs/openapi.document.ts` dan ditulis
+  tangan. Bila route controller berubah, perbarui file itu lalu jalankan
+  `npm run openapi:check`.
+- `docs.json` memakai format mentah OpenAPI 3.1; bisa diimpor ke Postman/Bruno
+  atau dibaca alat validasi bila perlu.
 - `DATABASE_URL` untuk host memakai `localhost` (dari `.env` root; `apps/api`
   membaca `.env` sendiri lebih dulu, lalu `.env` root).
 - Prisma **7.10.1** (CLI dan client harus sama). URL koneksi ada di

@@ -1318,7 +1318,7 @@ Aturan:
 > cadangan demo, dijalankan sadar lalu dibersihkan.
 
 ### M4.4 Dokumentasi & demo
-- [ ] OpenAPI final di `/api/docs`
+- [x] OpenAPI final di `/api/docs`
 - [ ] Wiring diagram final (foto/diagram)
 - [ ] SOP kalibrasi sesuai `docs/HARDWARE.md`
 - [ ] Laporan pengujian
@@ -1326,6 +1326,28 @@ Aturan:
 - [ ] README diperbarui (status M4)
 
 **AC:** demo 3 menit berjalan lancar dua kali berturut-turut.
+
+> **OpenAPI selesai 7 Des 2026.** `GET /api/docs` menyajikan halaman HTML
+> statis dan `GET /api/docs/json` spesifikasi OpenAPI 3.1, keduanya hanya
+> terdaftar bila `NODE_ENV != production` (di VPS 404). Enam route REST
+> didokumentasikan: `health`, `overview`, `readings`, `config` (GET/PUT),
+> `valve`. Spesifikasi ditulis tangan di
+> `apps/api/src/modules/docs/openapi.document.ts`, dengan 12 schema komponen
+> (`ErrorBody`, `ReadingPoint`, `DeviceConfig`, dll).
+>
+> | Verifikasi | Hasil |
+> |---|---|
+> | `/api/docs` (dev) | 200 `text/html`, 6 operasi + 12 skema dirender |
+> | `/api/docs/json` (dev) | 200, OpenAPI 3.1.0, 12 `$ref` semuanya resolve |
+> | `/api/docs` & `/api/docs/json` (`NODE_ENV=production`) | **404**, `DocsController` tidak dimuat |
+> | `GET /api/health` (produksi) | tetap 200 |
+> | `npm run openapi:check` | "6 route cocok"; gagal saat satu path dihapus dari dokumen |
+> | `npm run typecheck` / `npm run build` | bersih |
+>
+> Keputusan: spesifikasi **statis** (bukan digenerate dari DTO), penampil
+> **HTML tanpa CDN/JavaScript**, contoh payload **generik**, dan **tanpa**
+> lampiran file spec yang di-commit. Alasan lengkap di `CONVENTIONS.md` §10.
+
 
 ---
 
