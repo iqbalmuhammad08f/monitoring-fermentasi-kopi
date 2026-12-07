@@ -5,6 +5,7 @@ import type {
 } from '../hooks/useDashboard'
 import type { ConfigPatch, DeviceConfig, ReadingPoint } from '../types/api'
 import { formatEpoch, formatNumber } from '../utils/format'
+import { mq3VoltageState } from '../utils/mq3'
 import { Led } from './ui/Led'
 
 interface SettingsDrawerProps {
@@ -169,6 +170,13 @@ const THRESHOLD_FIELDS: { key: string; label: string; unit: string; step: number
   { key: 'ethanol_high', label: 'Alkohol tinggi', unit: 'mg/L', step: 0.1 },
 ]
 
+/** Warna teks status tegangan MQ-3 (lihat `utils/mq3.ts`). */
+const MQ3_LEVEL_TEXT: Record<'ok' | 'warn' | 'danger', string> = {
+  ok: 'text-ok',
+  warn: 'text-warn',
+  danger: 'text-danger',
+}
+
 /**
  * Drawer pengaturan (PRD §7.3).
  *
@@ -197,6 +205,8 @@ function SettingsForm({
   // Nilai live tegangan A2/A3 untuk membantu kalibrasi.
   const phV = latest?.raw.ph_v ?? null
   const mq3V = latest?.raw.mq3_v ?? null
+  // Validasi memakai Vcc dari form (bisa diubah pengguna), bukan konstanta.
+  const mq3State = mq3VoltageState(mq3V, form.vcc)
 
   // Titik yang benar-benar akan dikirim: mode satu titik menurunkan V2/pH2.
   const derived = deriveSecondPoint(form.v1, form.ph1, form.slope)
@@ -399,15 +409,34 @@ function SettingsForm({
                 <NumberField label="Vcc" value={form.vcc} step={0.1} unit="V" onChange={(v) => update({ vcc: v })} />
               </div>
               <dl className="grid grid-cols-2 gap-2 border-t border-line px-3 py-2 font-mono text-[9px] uppercase tracking-wider">
-                <div className="flex justify-between gap-2">
+                <div className="flex items-center justify-between gap-2">
                   <dt className="text-faint">A3 live</dt>
-                  <dd className="tabular-nums text-copper-bright">{formatNumber(mq3V, 4)} V</dd>
+                  <dd className={`flex items-center gap-1.5 tabular-nums ${MQ3_LEVEL_TEXT[mq3State.level]}`}>
+                    <Led color={mq3State.level === 'ok' ? 'ok' : mq3State.level} />
+                    {formatNumber(mq3V, 4)} V
+                  </dd>
                 </div>
                 <div className="flex justify-between gap-2">
                   <dt className="text-faint">Kalibrasi</dt>
                   <dd className="text-dim">{formatEpoch(config?.calibration.mq3.calibrated_at ?? null)}</dd>
                 </div>
+                <div className="col-span-2 flex justify-between gap-2 border-t border-line pt-1.5">
+                  <dt className="text-faint">Status sinyal</dt>
+                  <dd className={MQ3_LEVEL_TEXT[mq3State.level]}>{mq3State.label}</dd>
+                </div>
               </dl>
+              {mq3State.hint ? (
+                <p
+                  className={`flex items-start gap-2 border-t px-3 py-1.5 font-mono text-[8px] uppercase leading-relaxed tracking-wide ${
+                    mq3State.level === 'danger'
+                      ? 'border-danger/40 bg-danger/10 text-danger'
+                      : 'border-warn/40 bg-warn/10 text-warn'
+                  }`}
+                >
+                  <TriangleAlert className="mt-px size-3 shrink-0" aria-hidden />
+                  {mq3State.hint}
+                </p>
+              ) : null}
               <p className="border-t border-line px-3 py-1.5 font-mono text-[8px] uppercase leading-relaxed tracking-wide text-faint">
                 R0 kosong = otomasi alkohol nonaktif (purge cadangan tetap jalan). Estimasi tidak selektif.
               </p>
