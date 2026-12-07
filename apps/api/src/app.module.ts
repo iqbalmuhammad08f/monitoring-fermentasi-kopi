@@ -9,6 +9,14 @@ import { MqttModule } from './modules/mqtt/mqtt.module';
 import { HealthModule } from './modules/health/health.module';
 import { PrismaModule } from './modules/prisma/prisma.module';
 import { ValveModule } from './modules/valve/valve.module';
+import { DocsModule } from './modules/docs/docs.module';
+
+/**
+ * Dokumentasi REST hanya di mode non-produksi (PRD §12.5). Di VPS container
+ * berjalan dengan `NODE_ENV=production`, jadi `/api/docs` dan `/api/docs.json`
+ * tidak pernah terdaftar (404) dan tidak menambah permukaan serangan.
+ */
+const docsEnabled = process.env.NODE_ENV !== 'production';
 
 @Module({
   imports: [
@@ -26,6 +34,7 @@ import { ValveModule } from './modules/valve/valve.module';
     ValveModule,
     ConfigDomainModule,
     MqttModule,
+    ...(docsEnabled ? [DocsModule] : []),
   ],
 })
 export class AppModule {}
