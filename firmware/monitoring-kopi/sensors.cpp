@@ -295,6 +295,25 @@ void sensorsForceAdsFailures(uint32_t durationMs) {
   g_forceAdsFailUntilMs = millis() + durationMs;
 }
 
+void sensorsReadAdsRaw(float volts[4], int16_t counts[4], float* fullScale) {
+  // Gain TWOTHIRDS (±6,144 V) dipakai tetap di initAds(); 32768 count = 6,144 V.
+  // PH/MQ3 di snapshot sudah dikali divider ratio, jadi dibagi lagi di sini
+  // supaya yang tercetak adalah tegangan PIN, sesuai yang dibaca multimeter.
+  const SensorSnapshot snap = sensorsSnapshot();
+  const RuntimeConfig cfg = configSnapshot();
+  const float phPin = cfg.phDividerRatio > 0.0f ? snap.phV / cfg.phDividerRatio : NAN;
+  const float mqPin = cfg.mq3DividerRatio > 0.0f ? snap.mq3V / cfg.mq3DividerRatio : NAN;
+  const float raw[4] = {snap.auxV0, snap.auxV1, phPin, mqPin};
+  const float scale = 6.144f;
+  for (uint8_t i = 0; i < 4; i++) {
+    volts[i] = raw[i];
+    counts[i] = isfinite(raw[i])
+                    ? (int16_t)lroundf(raw[i] / scale * 32768.0f)
+                    : 0;
+  }
+  if (fullScale) *fullScale = scale;
+}
+
 void sensorsSetSimulatedEthanol(float mgL, bool enabled) {
   g_simEnabled = enabled;
   g_simEthanol = enabled ? mgL : NAN;

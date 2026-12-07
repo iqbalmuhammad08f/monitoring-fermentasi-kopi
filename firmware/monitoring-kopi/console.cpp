@@ -34,6 +34,15 @@ void formatFloat(char* out, size_t len, float value, uint8_t decimals) {
 
 char buf12[12];
 
+// Label kondisi tegangan MQ-3 untuk STATUS. Negatif = offset GND / heater,
+// bukan masalah RL: RL tidak pernah membuat Vout < 0 (lihat HARDWARE.md §7.6).
+static const char* mq3VoltageLabel(float volts) {
+  if (isnan(volts)) return "TIDAK ADA";
+  if (volts <= 0.0f) return "NEGATIF — cek GND & 5 V";
+  if (volts <= 0.05f) return "RENDAH — cek heater/AOUT";
+  return "OK";
+}
+
 void printStatus() {
   const RuntimeConfig cfg = configSnapshot();
   const SensorSnapshot s = sensorsSnapshot();
@@ -52,7 +61,7 @@ void printStatus() {
                 s.dsPresent ? "OK" : "GAGAL", dhtOk ? "OK" : "GAGAL",
                 s.dhtFailStreak,
                 isnan(s.ph) ? "null" : "terkalibrasi",
-                isnan(s.ethanolMgL) ? "r0 null" : "OK");
+                mq3VoltageLabel(s.mq3V));
   // Format manual ke buffer tetap: tidak ada String dinamis (CONVENTIONS §5).
   char mustText[12], airText[12], rhText[12], phText[12], etohText[12];
   char phVText[12], mq3VText[12];
@@ -89,6 +98,41 @@ void printCalibrationGuide() {
   Serial.println(F("4. Ketik: CAL2 6.86"));
   Serial.println(F("5. Periksa slope 0.15-0.22 V/pH"));
   Serial.println(F("Config juga bisa dikirim via MQTT kopi/v1/<id>/config"));
+}
+
+// Diagnostik `ADSRAW`: cetak tegangan pin A0..A3 + count mentah. Tujuannya
+// membandingkan angka firmware dengan multimeter pada titik ukur yang sama.
+// MQ-3 di A3: kalau multimeter (AO ↔ GND modul) 0,259 V tapi di sini negatif,
+// penyebabnya beda potensial GND, bukan sensor/RL (HARDWARE.md §7.4).
+void printAdsRaw() {
+  float volts[4];
+  int16_t counts[4];
+  float fullScale = 0;
+  sensorsReadAdsRaw(volts, counts, &fullScale);
+
+  const RuntimeConfig cfg = configSnapshot();
+  Serial.println(F("--- ADS RAW (gain TWOTHIRDS, 1 LSB = 187,5 uV) ---"));
+  Serial.printf("%-4s %10s %10s  %s\n", "kanal", "volt", "count", "catatan");
+  const char* notes[4] = {"aux A0", "aux A1", "pH  (A2)", "MQ-3 (A3)"};
+  for (uint8_t i = 0; i < 4; i++) {
+    Serial.printf("A%-3u %10.4f %10d  %s\n", (unsigned)i, (double)volts[i],
+                  (int)counts[i], notes[i]);
+  }
+
+  const bool mqNegative = !isnan(volts[3]) && volts[3] <= 0.0f;
+  const bool mqLow = !isnan(volts[3]) && volts[3] > 0.0f && volts[3] <= 0.05f;
+  Serial.printf("FS gain %.3f V | divider pH %.3f x | divider MQ3 %.3f x\n",
+                (double)fullScale, (double)cfg.phDividerRatio,
+                (double)cfg.mq3DividerRatio);
+  if (mqNegative) {
+    Serial.println(F("!! A3 NEGATIF: multimeter AO-MQ3 vs GND-MODUL vs GND-ADS."));
+    Serial.println(F("   Bila AO-GNDMODUL normal tetapi AO-GNDADS negatif -> offset GND."));
+    Serial.println(F("   RL tidak pernah membuat Vout < 0; jangan ubah RL karena ini."));
+  } else if (mqLow) {
+    Serial.println(F("!! A3 <= 0.05 V: heater/daya MQ-3 atau AOUT. Cek 5 V & burn-in."));
+  } else {
+    Serial.println(F("A3 di atas ambang valid (0.05 V)."));
+  }
 }
 
 void handleCal(const char* rest, uint8_t point) {
@@ -155,6 +199,8 @@ void handleCommand(char* line) {
     consolePrintHelp();
   } else if (!strcmp(cmd, "STATUS")) {
     printStatus();
+  } else if (!strcmp(cmd, "ADSRAW")) {
+    printAdsRaw();
   } else if (!strcmp(cmd, "CFG")) {
     Serial.printf("%s\n", configActiveJson());
   } else if (!strcmp(cmd, "VALVE")) {
@@ -263,6 +309,7 @@ void consolePoll() {
 void consolePrintHelp() {
   Serial.println(F("--- PERINTAH ---"));
   Serial.println(F("  STATUS            ringkasan sensor, katup, buffer, koneksi"));
+  Serial.println(F("  ADSRAW            tegangan pin A0-A3 + count (bandingkan multimeter)"));
   Serial.println(F("  CFG               cetak config aktif (JSON)"));
   Serial.println(F("  SLOPE             cek slope kalibrasi pH"));
   Serial.println(F("  VALVE ON|OFF|AUTO uji katup (antrean yang sama dgn MQTT)"));

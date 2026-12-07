@@ -44,10 +44,14 @@ namespace {
 struct Accumulator {
   uint16_t count = 0;
   uint16_t validMust = 0, validAir = 0, validRh = 0;
-  uint16_t validPh = 0, validEth = 0;
   float sumMust = 0, sumAir = 0, sumRh = 0;
   float sumPhV = 0, sumMq3V = 0, sumAux0 = 0, sumAux1 = 0;
   uint16_t validPhV = 0, validMq3V = 0;
+  // Min/max tegangan MQ-3 dalam satu jendela agregat. Dipakai HANYA untuk
+  // diagnostik serial: offset GND atau kontak heater yang intermiten bisa
+  // hilang di rata-rata 10 s, tetapi tetap terlihat di min/max.
+  float minMq3V = NAN;
+  float maxMq3V = NAN;
 
   void add(const SensorSnapshot& s) {
     count++;
@@ -63,12 +67,6 @@ struct Accumulator {
       sumRh += s.humidityPct;
       validRh++;
     }
-    if (!isnan(s.ph)) {
-      validPh++;
-    }
-    if (!isnan(s.ethanolMgL)) {
-      validEth++;
-    }
     if (!isnan(s.phV)) {
       sumPhV += s.phV;
       validPhV++;
@@ -76,6 +74,8 @@ struct Accumulator {
     if (!isnan(s.mq3V)) {
       sumMq3V += s.mq3V;
       validMq3V++;
+      if (isnan(minMq3V) || s.mq3V < minMq3V) minMq3V = s.mq3V;
+      if (isnan(maxMq3V) || s.mq3V > maxMq3V) maxMq3V = s.mq3V;
     }
     if (!isnan(s.auxV0)) sumAux0 += s.auxV0;
     if (!isnan(s.auxV1)) sumAux1 += s.auxV1;
@@ -179,11 +179,23 @@ void deriveValues(TelemetryRecord* rec) {
   }
 
   // sensor_ok mengikuti AC M1.2: false bila field yang dikirim null.
+  //
+  // PENTING: flag diturunkan dari NILAI FINAL record, bukan dari hitungan
+  // sampel per 2 s. Sebelumnya `validEth++` per sampel bisa true sementara
+  // rata-rata tegangan agregat jatuh di bawah ambang (mis. baseline MQ-3
+  // bergoyang ±0,26 V lalu sempat negatif), sehingga payload bisa berisi
+  // `ethanol_mg_l` non-null dengan `sensor_ok.mq3 = false` atau sebaliknya.
+  // Telemetry adalah sumber kebenaran dashboard, jadi flag harus konsisten
+  // dengan angka yang benar-benar dikirim.
   rec->okMask = 0;
-  if (g_acc.validMust && last.dsPresent) rec->okMask |= OK_DS18B20;
-  if (g_acc.validAir && g_acc.validRh) rec->okMask |= OK_DHT22;
-  if (g_acc.validPh) rec->okMask |= OK_PH;
-  if (g_acc.validEth) rec->okMask |= OK_MQ3;
+  if (!isnan(rec->mustC) && last.dsPresent) rec->okMask |= OK_DS18B20;
+  if (!isnan(rec->airC) && !isnan(rec->humidityPct)) rec->okMask |= OK_DHT22;
+  if (!isnan(rec->ph)) rec->okMask |= OK_PH;
+  // MQ-3 dinilai dari tegangan mentah yang valid (bukan dari ethanolMgL),
+  // supaya SIM tidak membuat sensor yang mati terlihat sehat.
+  if (!isnan(rec->mq3V) && rec->mq3V > 0.05f && rec->mq3V < cfg.mq3.vcc) {
+    rec->okMask |= OK_MQ3;
+  }
 }
 
 // ---------------------------------------------------------------- publish
@@ -233,6 +245,18 @@ void createAggregate(uint32_t nowMs) {
   if (dropped) {
     Serial.printf("[BUF] penuh, record tertua dibuang (dropped=%lu)\n",
                   (unsigned long)g_buffer.dropped());
+  }
+
+  // Diagnostik MQ-3 per agregat. Rata-rata 10 s bisa menyembunyikan offset
+  // GND atau kontak heater yang intermiten (gejala −0,038 V pada 4 Des 2026),
+  // karena sampel negatif singkat tercampur dengan baseline normal. Cetak
+  // hanya bila ada yang mencurigakan agar log tidak banjir tiap 10 s.
+  if (!isnan(g_acc.minMq3V) &&
+      (g_acc.minMq3V < 0.05f || (g_acc.maxMq3V - g_acc.minMq3V) > 0.15f)) {
+    Serial.printf("[MQ3] jendela agregat min %.4f V max %.4f V rata2 %.4f V"
+                  " — cek GND modul vs GND ADS + jalur 5 V heater\n",
+                  (double)g_acc.minMq3V, (double)g_acc.maxMq3V,
+                  (double)g_acc.mean(g_acc.sumMq3V, g_acc.validMq3V));
   }
 
   g_acc.reset();

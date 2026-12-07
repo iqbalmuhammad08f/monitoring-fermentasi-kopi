@@ -53,6 +53,13 @@ SensorSnapshot sensorsSnapshot();
 // dipanggil dari perintah serial, bukan loop rutin).
 float sensorsReadPhVoltsBlocking();
 
+// Diagnostik (perintah serial `ADSRAW`): tegangan pin A0..A3 apa adanya
+// (sebelum pembagi) + count mentah hasil rekonstruksi dari tegangan.
+// Tidak menyentuh I2C — dibaca dari snapshot task sensor core 0 — supaya
+// tidak bertabrakan dengan akuisisi rutin (CONVENTIONS §5).
+// `fullScale` diisi rentang gain aktif (6,144 V untuk TWOTHIRDS).
+void sensorsReadAdsRaw(float volts[4], int16_t counts[4], float* fullScale);
+
 // Override nilai alkohol untuk build dev (opsional, lihat docs/CONVENTIONS §10).
 void sensorsSetSimulatedEthanol(float mgL, bool enabled);
 

@@ -32,8 +32,11 @@ struct PhCalibration {
 struct Mq3Calibration {
   bool r0Valid = false;    // false => otomasi alkohol NONAKTIF (PRD §12.4)
   float r0Kohm = 0.0f;
-  // Modul MQ-3 unit ini terukur RL = 1,0 kΩ (2 Des 2026). Sebelumnya 10 kΩ
-  // dipakai sebagai asumsi. Lihat docs/HARDWARE.md §7.1.
+  // Modul MQ-3 unit ini terukur RL = 1,0 kΩ (multimeter, daya lepas, 2 Des
+  // 2026). Sebelumnya 10 kΩ dipakai sebagai asumsi dan membuat R0 terbaca
+  // 183,1 kΩ — sepuluh kali terlalu besar. Nilai ini hasil ukur, bukan
+  // kekeliruan; ubah hanya bila resistor fisiknya benar-benar diganti, dan
+  // ganti r0Kohm bersamaan. Lihat docs/HARDWARE.md §7.1.
   float rlKohm = 1.0f;
   float vcc = 5.0f;
   float a = 0.4f;
