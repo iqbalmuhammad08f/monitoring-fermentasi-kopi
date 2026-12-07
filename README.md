@@ -39,6 +39,13 @@ Sistem monitoring fermentasi kopi berbasis ESP32. Alat membaca lima besaran (suh
 > 0,47 mg/L. pH dikalibrasi **satu titik** (buffer 7, 2,500 V) + slope asumsi
 > 0,179 V/pH; akurasi absolut menunggu buffer 4,01/6,86. Detail di
 > [`docs/HARDWARE-CHECK.md`](docs/HARDWARE-CHECK.md).
+>
+> **4 Des 2026:** `mq3_v` sempat terbaca **−0,038 V** (intermiten) walau wiring
+> terhubung dan uji uap alkohol berhasil. Ini **bukan** masalah `RL` — pembagi
+> pasif tidak bisa menghasilkan tegangan negatif. Dugaan: offset GND/jalur 5 V
+> heater. Prosedur ukur ada di `docs/HARDWARE-CHECK.md` §1.5. Firmware kini
+> punya `ADSRAW`, label `NEGATIF` di `STATUS`, dan log min/max `mq3_v` per
+> agregat.
 
 ## Fitur MVP
 

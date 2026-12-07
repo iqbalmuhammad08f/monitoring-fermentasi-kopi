@@ -4,7 +4,7 @@ Dokumen kerja untuk menutup task **M0.4 Hardware check** di [`docs/TASKS.md`](TA
 
 Acuan nilai target: [`docs/HARDWARE.md`](HARDWARE.md) §4–§7 dan [`docs/PRD.md`](PRD.md) §10.
 
-> **Peringatan.** Lakukan pengukuran sebelum katup dihubungkan ke gas buang. Cabut adaptor 12 V saat mengukur jalur logika.
+> **Peringatan.** Lakukan pengukuran sebelum katup dihubungkan ke gas buang. Cabut rel 5 V saat mengukur jalur logika. Rangkaian ini **tidak memakai 12 V** — aktuatornya kipas DC 5 V.
 
 **Tanggal pengukuran:** 27 November 2026 (diperbarui 2 Desember 2026)
 **Diukur oleh:** pembacaan serial firmware diagnostik (`firmware/diagnostik`) + multimeter
@@ -12,20 +12,20 @@ Acuan nilai target: [`docs/HARDWARE.md`](HARDWARE.md) §4–§7 dan [`docs/PRD.m
 
 ---
 
-## 0. Ringkasan hasil (diperbarui 2 Des 2026)
+## 0. Ringkasan hasil (diperbarui 4 Des 2026)
 
-Pengukuran otomatis oleh `firmware/diagnostik/diagnostik.ino`, 34 sampel @2 detik (≈70 detik), gain `GAIN_TWOTHIRDS` (default aman ±6,144 V). Nilai `RL` dan kalibrasi pH diperbarui 2 Des 2026.
+Pengukuran otomatis oleh `firmware/diagnostik/diagnostik.ino`, 34 sampel @2 detik (≈70 detik), gain `GAIN_TWOTHIRDS` (default aman ±6,144 V). Nilai `RL` dan kalibrasi pH diperbarui 2 Des 2026. Temuan MQ-3 negatif 4 Des 2026 ditambahkan di §1.5 (masih terbuka sampai diukur).
 
 | Sensor | Mean | Stdev | Status |
 |---|---|---|---|
 | A2 (pH) | 2,6634 V (cell diam) → **2,500 V** (buffer pH 7) | 0,0039 V | ✅ Titik 1 kalibrasi; titik 2 turunan slope 0,179 V/pH |
-| A3 (MQ-3) | 0,0244 V → **0,259 V** | 0,0012 → **0,0010 V** | ✅ Pulih 27 Nov malam (port longgar); `RL` = 1,0 kΩ |
+| A3 (MQ-3) | 0,0244 V → **0,259 V**, lalu **−0,038 V** (4 Des) | 0,0012 → **0,0010 V** | ⚠️ Baseline pulih 27 Nov, tetapi sempat negatif 4 Des — dugaan offset GND, §1.5 |
 | DHT22 suhu | 28,99 °C | 0,033 °C | ✅ Stabil |
 | DHT22 RH | 86,43 % | 0,11 % | ✅ Stabil |
 | DS18B20 | 29,12 °C | 0,000 °C | ✅ Stabil; pull-up sudah dipasang |
 | ADS1115 | — | — | ✅ **J&BT I2C ADS1115 ADC-PGA** @ `0x48`; VDD 5 V **tanpa level shifter** |
 
-**Kesimpulan:** wiring I2C dan DS18B20 **sehat**. **DHT22** dan **MQ-3** sempat gagal karena **konektor longgar**; setelah dirapikan keduanya normal. pH sudah dikalibrasi **satu titik** (buffer 7) + slope asumsi. Dua hal masih terbuka: **akurasi pH** (butuh buffer 4,01/6,86 asli) dan **keamanan pin I2C** (VDD 5 V tanpa shifter, §1.4).
+**Kesimpulan:** wiring I2C dan DS18B20 **sehat**. **DHT22** dan **MQ-3** sempat gagal karena **konektor longgar**; setelah dirapikan keduanya normal. pH sudah dikalibrasi **satu titik** (buffer 7) + slope asumsi. Tiga hal masih terbuka: **akurasi pH** (butuh buffer 4,01/6,86 asli), **keamanan pin I2C** (VDD 5 V tanpa shifter, §1.4), dan **offset GND MQ-3** (§1.5, ukur dulu sebelum menyalahkan `RL`).
 
 ---
 
@@ -109,6 +109,42 @@ Artinya kode lama Anda melaporkan pH **+2,78 lebih tinggi** dari seharusnya. Unt
 
 Kode lama Anda memakai `GAIN_ONE` (±4,096 V). Dengan MQ-3 yang bisa mendekati 5 V, input di atas 4,096 V akan **saturasi**. Firmware diagnostik memakai `GAIN_TWOTHIRDS` (±6,144 V) sesuai PRD §13.1. Perintah `GAIN 1` / `GAIN 23` tersedia untuk membandingkan.
 
+### 1.5 MQ-3 −0,038 V (4 Des 2026) — BELUM SELESAI
+
+**Gejala.** Dashboard menampilkan `A3 live` **−0,038 V** padahal semua pin dicek
+terhubung dan uji uap alkohol berhasil (naik ke 0,635 V). Pada saat lain nilai
+kembali normal → **intermiten**.
+
+**Bukan `RL`.** Pembagi pasif `Vout = Vcc × RL / (Rs + RL)` selalu ≥ 0, dan `RL`
+tidak dipakai menghitung `mq3_v` maupun batas validitasnya. `RL` hanya
+mengubah skala `Rs`/`R0`. Lihat [`HARDWARE.md`](HARDWARE.md) §7.6.
+
+**Dugaan utama:** beda potensial ground antara GND modul MQ-3 dan GND ADS
+(heater ±150 mA menaikkan GND modul bila kontaknya buruk), atau 5 V heater
+drop. Kandidat lain: konektor A3 intermiten, konfigurasi ADS korup karena I2C
+5 V tanpa level shifter (§1.4).
+
+**Isi tabel ini saat mengukur** (multimeter DC, alat menyala, saat nilai negatif
+muncul). Kosongkan yang belum diukur — jangan menebak.
+
+| Titik ukur | Target | Hasil | Lulus? |
+|---|---|---|---|
+| VCC modul ↔ GND modul | 4,9–5,1 V | — | ☐ |
+| AO ↔ GND modul | ≈ 0,26 V | — | ☐ |
+| **AO ↔ GND ADS** | ≈ baris di atas | — | ☐ |
+| GND modul ↔ GND ADS | < 10 mV | — | ☐ |
+| A3 → GND ADS (pin dilepas) | 0,000 ± 0,005 V | — | ☐ |
+| `ADSRAW` (serial) vs multimeter | selisih < 5 mV | — | ☐ |
+| Log serial: `[ADS] re-init` | tidak ada | — | ☐ |
+
+**Perbaikan yang akan dicoba (belum dilakukan):** ground bintang di titik catu,
+kabel heater langsung ke catu, cek kontinuitas rel breadboard, ground-kan A0/A1.
+Setelah itu ulangi tabel di atas dan uji uap alkohol §7.5.
+
+**Batas keputusan:** bila setelah grounding diperbaiki `min mq3_v` tetap
+< 0,05 V, baru pertimbangkan mengganti `RL` fisik ke 10 kΩ **bersama**
+`r0_kohm = 183,1` (bukan hanya salah satu).
+
 ---
 
 ## 2. Prosedur singkat
@@ -136,6 +172,11 @@ Kode lama Anda memakai `GAIN_ONE` (±4,096 V). Dengan MQ-3 yang bisa mendekati 5
 2. Letakkan di udara bersih, jauh dari alkohol/asap.
 3. Ukur A3 terhadap GND → catat.
 4. Jika ≈ 0,016 V: periksa heater, sambungan AOUT, dan lama burn-in.
+5. Jika **negatif**: jangan ubah `RL`. Ukur AO terhadap GND **modul** lalu
+   terhadap GND **ADS** — selisih keduanya menunjukkan offset ground
+   (prosedur lengkap di §1.5 dan `HARDWARE.md` §7.6).
+6. Firmware produksi: kirim `ADSRAW` lewat serial untuk mencetak A0–A3 + count;
+   bandingkan dengan multimeter pada titik ukur yang sama.
 
 ### 2.4 Level shifter (item 7)
 
@@ -145,9 +186,9 @@ SDA/SCL di sisi ESP32 dengan I2C aktif. Nilai harus ≤ 3,3 V; jika mendekati
 
 ### 2.5 Relay (item 8)
 
-1. Lepas beban solenoid, sisakan relay saja.
+1. Lepas beban kipas, sisakan relay saja.
 2. Nyalakan ESP32; ukur pin IN relay saat boot.
-3. Harus `HIGH` (relay mati, katup tertutup).
+3. Harus `HIGH` (relay mati, kipas mati = jalur gas buang tertutup).
 
 ---
 

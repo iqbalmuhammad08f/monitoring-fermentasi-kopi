@@ -383,6 +383,7 @@ buffer PEM. Perbarui hanya bila rantai Let's Encrypt berubah:
 | Perintah | Fungsi |
 |---|---|
 | `STATUS` | Ringkasan sensor, katup, buffer, koneksi, heap |
+| `ADSRAW` | Tegangan pin A0–A3 + count mentah; untuk dibandingkan dengan multimeter (diagnostik offset GND MQ-3) |
 | `CFG` | Cetak config aktif (JSON, format PRD §12.4) |
 | `SLOPE` | Cek slope kalibrasi pH (target 0,15–0,22 V/pH) |
 | `VALVE ON\|OFF\|AUTO` | Uji katup lewat antrean yang sama dengan MQTT |
@@ -390,11 +391,11 @@ buffer PEM. Perbarui hanya bila rantai Let's Encrypt berubah:
 | `CAL1 <pH>` / `CAL2 <pH>` | **Dev only.** Tangkap A2 sebagai titik kalibrasi |
 | `ADSTEST` | **Dev only.** Paksa bus error ADS untuk uji re-init I2C |
 | `DHTTEST` | Tera driver DHT22 sendiri: lama pembacaan, bit terbaca, checksum, status pin mengambang (5× berturut, ~11 s) |
+| `HELP` | Daftar perintah |
 
 > **Memantau tanpa reset:** `python3 tools/serial-monitor.py 600 --no-reset`.
 > Tanpa `--no-reset`, skrip menarik DTR/RTS sehingga board **reboot** — matikan
 > uptime dan menghapus bukti crash yang sedang diburu.
-| `HELP` | Daftar perintah |
 
 ### 5.6 Verifikasi tanpa backend (M1)
 
@@ -904,6 +905,7 @@ Saat mematikan: hentikan backend/frontend (`Ctrl+C`), lalu `docker compose down`
 | ADS1115 tidak terdeteksi | Wiring/alamat salah (unit ini tanpa level shifter) | Cek SDA/SCL, VDD, `ADDR`→GND (0x48), scan I2C |
 | pH terbaca ~6,7 saat buffer 4,0 | Konstanta lama `3.00 V` @ pH 7 | Kalibrasi 2 titik; lihat `docs/HARDWARE.md` |
 | Alkohol selalu 0 / aneh | MQ-3 belum burn-in, R0 placeholder, atau `RL` salah | Burn-in 24–48 jam; ukur `RL` (unit ini **1,0 kΩ**), isi R0 hasil kalibrasi |
+| `A3 live` **negatif** (mis. −0,038 V) | Offset GND / jalur 5 V heater — **bukan** `RL` | Ukur AO vs GND modul lalu AO vs GND ADS (`HARDWARE-CHECK.md` §1.5). Serial: `ADSRAW`, `STATUS` |
 | Dashboard tidak update | WebSocket putus | Cek log backend; frontend fallback polling 10 detik |
 
 ---

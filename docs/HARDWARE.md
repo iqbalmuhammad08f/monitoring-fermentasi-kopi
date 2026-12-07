@@ -17,18 +17,17 @@ Dokumen ini jadi acuan tunggal saat merakit dan men-debug alat. Semua nilai meng
 | 5 | Sensor MQ-3 | Alkohol/gas | 1 | Butuh burn-in 24–48 jam |
 | 6 | ADS1115 | 16-bit ADC, I2C | 1 | VDD 5 V (lihat §4) |
 | 7 | Level shifter I2C | BSS138 4-channel | 1 | **Wajib** bila ADS VDD 5 V |
-| 8 | Modul relay 1 channel | 5 V, optocoupler, low-trigger | 1 | Menggerakkan solenoid |
-| 9 | Solenoid valve | 12 V DC, normally-closed | 1 | Katup gas buang |
-| 10 | Adaptor 12 V | ≥ 1 A | 1 | Untuk solenoid |
-| 11 | Adaptor 5 V | ≥ 2 A | 1 | Untuk ESP32 + sensor |
-| 12 | Dioda flyback | 1N4007 / 1N5819 | 1 | Paralel solenoid |
-| 13 | Resistor pull-up | 4,7 kΩ (DS18B20), 10 kΩ (DHT22) | 2 | |
-| 14 | Resistor | 10 kΩ | 1 | Pull-up relay/level bila perlu |
-| 15 | Kapasitor | 1000 µF / 16 V | 1 | Buffer catu 5 V |
-| 16 | Breadboard + jumper | — | 1 set | |
-| 17 | Larutan buffer pH | 4,01 dan 6,86 | 2 | Sekali pakai, simpan tertutup |
-| 18 | Larutan KCl | 3 M | 1 | Penyimpanan probe pH |
-| 19 | Gelas ukur / cup | 50 ml | 3 | Bilas + 2 buffer |
+| 8 | Modul relay 1 channel | 5 V, optocoupler, low-trigger | 1 | Menggerakkan kipas |
+| 9 | Kipas DC | **5 V**, bukan 12 V | 1 | Aktuator gas buang yang terpasang |
+| 10 | Adaptor 5 V | ≥ 2 A | 1 | Satu-satunya catu; ESP32 + sensor + relay + kipas |
+| 11 | Dioda flyback | 1N4007 / 1N5819 | 1 | **Belum dipasang** — lihat §5.6 |
+| 12 | Resistor pull-up | 4,7 kΩ (DS18B20), 10 kΩ (DHT22) | 2 | |
+| 13 | Resistor | 10 kΩ | 1 | Pull-up relay/level bila perlu |
+| 14 | Kapasitor | 1000 µF / 16 V | 1 | Buffer catu 5 V |
+| 15 | Breadboard + jumper | — | 1 set | |
+| 16 | Larutan buffer pH | 4,01 dan 6,86 | 2 | Sekali pakai, simpan tertutup |
+| 17 | Larutan KCl | 3 M | 1 | Penyimpanan probe pH |
+| 18 | Gelas ukur / cup | 50 ml | 3 | Bilas + 2 buffer |
 
 **Alat bantu:** multimeter, solder + timah, tang potong, termometer pembanding, higrometer pembanding.
 
@@ -40,7 +39,7 @@ Dokumen ini jadi acuan tunggal saat merakit dan men-debug alat. Semua nilai meng
 |---|---|---|---|
 | DHT22 data | 15 | Input | Pull-up 10 kΩ ke 3,3 V |
 | DS18B20 data | 16 | Input/Output | Pull-up 4,7 kΩ ke 3,3 V |
-| Relay / katup | 17 | Output | Low-trigger; default HIGH = tertutup |
+| Relay / kipas | 17 | Output | Low-trigger; default HIGH = kipas mati |
 | I2C SDA | 21 | I/O | Ke ADS1115 langsung (tanpa level shifter) — lihat §4 |
 | I2C SCL | 22 | I/O | Ke ADS1115 langsung (tanpa level shifter) — lihat §4 |
 | LED status | 2 | Output | Onboard |
@@ -59,7 +58,6 @@ Alamat I2C ADS1115: `0x48` (ADDR → GND).
 flowchart TB
     subgraph Daya["Catu Daya"]
         P5["Adaptor 5 V / 2 A"]
-        P12["Adaptor 12 V / 1 A"]
     end
 
     subgraph ESP["ESP32 DevKit"]
@@ -73,8 +71,8 @@ flowchart TB
     DHT["DHT22"] --> G15
     DS["DS18B20"] --> G16
     G17 --> RLY["Relay module"]
-    RLY --> FAN["Kipas / katup 12 V"]
-    P12 --> FAN
+    RLY --> FAN["Kipas DC 5 V"]
+    P5 --> FAN
 
     SDA --> ADS["ADS1115 (VDD 5 V)<br/>aktual: tanpa shifter"]
     SCL --> ADS
@@ -226,22 +224,31 @@ jadi aman untuk ADS VDD 5 V maupun 3,3 V.
 - Heater mengonsumsi ±150 mA; beri waktu burn-in 24–48 jam.
 - `RL` modul unit ini **1,0 kΩ** (bukan 10 kΩ) — lihat §7.1.
 - Jika memakai Opsi B (ADS VDD 3,3 V), tambahkan pembagi 2:1 di AO.
+- **Grounding:** GND modul MQ-3 harus bertemu GND ADS di **satu titik**
+  (ground bintang), bukan berantai lewat breadboard. Jalur VCC/GND heater
+  sebaiknya langsung ke catu, tidak menumpang rel yang sama dengan ADS.
+  Tanpa ini `mq3_v` bisa terbaca negatif walau wiring "terhubung semua" —
+  lihat §7.6.
 
-### 5.6 Relay + solenoid
+### 5.6 Relay + kipas DC 5 V
 
 | Relay | Ke |
 |---|---|
-| VCC | 5 V |
+| VCC | 5 V (rel yang sama dengan sensor) |
 | GND | GND |
 | IN | GPIO17 |
-| COM | 12 V + |
-| NO | Solenoid + |
-| Solenoid − | 12 V − (GND adaptor 12 V) |
+| COM | 5 V + |
+| NO | Kipas + |
+| Kipas − | GND (rel yang sama) |
 
-- Relay **low-trigger**: `LOW` = aktif = katup terbuka.
-- Default pin `HIGH` saat boot = katup tertutup (fail-closed).
-- **Dioda flyback** 1N4007 paralel dengan solenoid (katoda ke +12 V).
-- GND adaptor 12 V **tidak** disatukan dengan GND logika kecuali relay optocoupler memerlukannya; ikuti modul.
+- Relay **low-trigger**: `LOW` = aktif = jalur gas buang terbuka.
+- Default pin `HIGH` saat boot = kipas mati (fail-closed).
+- Beban yang terpasang adalah **kipas DC 5 V**, bukan solenoida 12 V. Tidak ada
+  jalur 12 V di rangkaian ini dan tidak ada adaptor 12 V.
+- **Dioda flyback 1N4007 belum dipasang.** Kipas DC juga induktif walau lebih
+  ringan daripada solenoida, jadi dioda ini tetap perlu ditambahkan sebelum
+  alat dipakai lama. Catat sebagai kekurangan, bukan sebagai sudah terpasang.
+- GND relay menyatu dengan GND logika karena satu catu 5 V.
 
 ### 5.7 Topologi rangkaian aktual (2 Des 2026)
 
@@ -258,15 +265,16 @@ dan pin GPIO; breadboard menjadi titik sambung.
 | DHT22 `+`/`−`/`OUT` | Expansion `+`/`−`/`D15` | pull-up 10 kΩ |
 | DS18B20 `merah`/`hitam`/`kuning` | Breadboard `+`/`−` / Expansion `D16` | pull-up 4,7 kΩ **sudah dipasang** |
 | Relay `VCC`/`GND`/`IN1`/`COM` | Breadboard `+`/`−`/`D17`/`+` | low-trigger |
-| Kipas `merah`/`hitam` | Relay `NO` / Breadboard `−` | beban 12 V |
+| Kipas `merah`/`hitam` | Relay `NO` / Breadboard `−` | beban **5 V**, bukan 12 V |
 
-> **Beban yang dikendalikan adalah kipas, bukan solenoid.** Firmware dan
-> dokumentasi memakai istilah "katup", tetapi aktuator lapangan saat ini kipas
-> DC. Logika fail-closed tetap sama: relay `HIGH` saat boot = kipas mati.
+> **Beban yang dikendalikan adalah kipas DC 5 V, bukan solenoida 12 V.**
+> Firmware dan dokumentasi memakai istilah "katup", tetapi aktuator lapangan
+> adalah kipas DC yang diambil dari rel 5 V yang sama dengan ESP32 dan sensor.
+> Logika fail-closed tetap sama: relay `HIGH` saat boot = kipas mati.
 
 Dua hal yang tidak tertutup oleh tabel ini dan harus diselesaikan sebelum alat
 dipakai lama: (a) VDD 5 V tanpa shifter (§4), (b) dioda flyback pada beban
-induktif — kipas DC juga induktif walau lebih ringan daripada solenoid.
+induktif — kipas DC juga induktif walau lebih ringan daripada solenoida.
 
 ---
 
@@ -362,8 +370,10 @@ ethanol_mg_l = a * pow(ratio, b)
 ```
 
 - `a = 0.4`, `b = -1.43` (kurva datasheet modul; verifikasi bila perlu).
-- `RL` modul unit ini **1,0 kΩ** (terukur multimeter 2 Des 2026). Nilai ini
-  **bukan** default 10 kΩ — jangan menyalin angka dari modul lain.
+- `RL` modul unit ini **1,0 kΩ**, hasil pengukuran langsung dengan multimeter
+  pada 2 Des 2026 (daya lepas). Nilai ini **bukan** default 10 kΩ — jangan
+  menyalin angka dari modul lain. Jika `RL` diganti, `rl_kohm` **dan**
+  `r0_kohm` harus diubah bersama.
 - `R0` adalah resistansi sensor di udara referensi, bukan angka placeholder.
 
 ### 7.2 Burn-in
@@ -387,6 +397,7 @@ ethanol_mg_l = a * pow(ratio, b)
 | `Vout` ≈ 0,016 V | Belum burn-in, heater mati, atau AOUT tidak terhubung |
 | `Vout` selalu ≈ Vcc | Sensor jenuh / short |
 | Nilai alkohol liar | `R0`/`RL` salah atau sensor tidak selektif |
+| **`Vout` negatif (−0,01…−0,1 V)** | **Offset GND / jalur 5 V heater** — lihat §7.6. Bukan `RL`, bukan sensor mati |
 
 **Hasil pengukuran 27 Nov 2026 (unit ini):** pembacaan pertama `Vout` = **0,0244 V** (mean 34 sampel, stdev 0,0012 V) — di bawah ambang valid 0,05 V, masuk kategori gejala pertama.
 
@@ -397,7 +408,7 @@ ethanol_mg_l = a * pow(ratio, b)
 | `Vout` median | **0,2590 V** |
 | stdev | 0,0010 V (0,4%) |
 | drift | −0,0085 V/jam |
-| `RL` modul (multimeter, 2 Des 2026) | **1,0 kΩ** |
+| `RL` modul (multimeter, 2 Des 2026) | **1,0 kΩ** (terukur, bukan asumsi) |
 | `Rs` | **18,31 kΩ** |
 | `R0` dipakai (estimasi udara bersih) | **18,31 kΩ** |
 
@@ -477,7 +488,67 @@ lebih baik dari yang diduga saat nilainya 0,024 V. Kegagalan awal murni
 hitung ulang `R0` dan kirim ulang lewat config MQTT (jangan hardcode).
 
 **Bahaya:** jauhkan dari api; alkohol mudah terbakar. Lakukan di ruang
-berventilasi. Jangan meneteskan alkohol ke solenoid/relay.
+berventilasi. Jangan meneteskan alkohol ke kipas/relay.
+
+### 7.6 Tegangan MQ-3 negatif — diagnostik 4 Des 2026
+
+**Gejala.** Dashboard menampilkan `A3 live` = **−0,038 V** padahal pin sudah
+dicek terhubung dan uji uap alkohol berhasil (naik ke 0,635 V). Pertanyaan yang
+wajar muncul: apakah `RL` salah?
+
+**Jawaban: bukan `RL`.** Rangkaian MQ-3 adalah pembagi pasif:
+
+```
+Vout = Vcc × RL / (Rs + RL)        → selalu ≥ 0 untuk RL, Rs > 0
+```
+
+`RL` juga tidak dipakai untuk menghitung `mq3_v` maupun validitasnya. `RL`
+hanya muncul di `Rs` dan `R0` (rumus §7.1), sehingga kesalahan `RL` mengubah
+skala `Rs`, **bukan tanda** tegangan. Nilai negatif berarti ADS1115 melihat
+pin A3 **di bawah GND-nya sendiri** — ADS1115 masih sah membaca sampai −0,3 V,
+jadi alat tidak rusak.
+
+**Penyebab paling mungkin (urut):**
+
+1. **Beda potensial ground.** Heater MQ-3 menarik ±150 mA. Bila kontak GND
+   modul ke GND ADS buruk (jumper/breadboard), arus itu menaikkan GND modul
+   puluhan–ratusan mV. ADS mengukur AO relatif **GND ADS**, jadi hasilnya bisa
+   negatif walau di modul sendiri tegangannya +0,26 V.
+2. **5 V ke modul drop/putus sesaat** → heater lemah, `Rs` naik, `Vout` jatuh.
+3. **Pin A3 / kabel AO intermiten** — unit ini sudah dua kali bermasalah karena
+   konektor longgar (§7.4).
+4. **Konfigurasi ADS1115 korup** karena I2C 5 V tanpa level shifter (§4).
+
+**Prosedur ukur (multimeter DC, alat menyala, saat nilai negatif muncul):**
+
+| Titik ukur | Sehat | Arti bila menyimpang |
+|---|---|---|
+| VCC modul ↔ GND modul | 4,9–5,1 V | drop → jalur 5 V/heater lemah |
+| AO ↔ GND **modul** | ±0,26 V | ≈0 V → heater/daya modul |
+| **AO ↔ GND ADS** | sama dengan baris di atas | **−0,038 V → offset GND terbukti** |
+| GND modul ↔ GND ADS | < 10 mV | puluhan mV → kontak GND buruk |
+| A3 dilepas, jumper A3→GND ADS | 0,000 ± 0,005 V | −0,038 V → offset ADC; 0,000 V → wiring sensor |
+
+Baris ketiga adalah pembeda utama: **AO-vs-GND-modul normal tetapi
+AO-vs-GND-ADS negatif = masalah grounding**, bukan sensor dan bukan `RL`.
+
+**Alat bantu firmware.** Perintah serial `ADSRAW` mencetak tegangan pin A0–A3
+beserta count mentah, agar angka firmware bisa dibandingkan langsung dengan
+multimeter pada titik ukur yang sama. `STATUS` memberi label eksplisit
+`NEGATIF — cek GND & 5 V`, dan log serial mencetak min/max `mq3_v` per jendela
+agregat bila ada sampel di bawah 0,05 V (rata-rata 10 s bisa menyembunyikannya).
+
+**Perbaikan:** ground bintang di titik catu (GND ADS dan GND MQ-3 bertemu di
+satu titik, bukan berantai), kabel heater langsung ke catu, cek kontinuitas rel
+breadboard, dan ground-kan A0/A1 yang mengambang.
+
+**Cadangan (hanya bila baseline tetap rendah setelah grounding diperbaiki).**
+Ganti `RL` fisik ke 10 kΩ, lalu set `rl_kohm = 10` **dan** `r0_kohm = 183,1`
+sekaligus. Baseline naik ke ±1,77 V sehingga margin dari nol 10× lebih besar;
+`ratio` dan estimasi alkohol tidak berubah (§7.4). **Jangan** mengubah `RL`
+hanya karena melihat angka negatif — itu tidak akan memperbaikinya. Nilai
+`1,0 kΩ` adalah hasil ukur unit ini dan **bukan** kekeliruan; cadangan di atas
+hanya berlaku bila resistor fisiknya benar-benar diganti.
 
 ---
 
@@ -487,10 +558,10 @@ berventilasi. Jangan meneteskan alkohol ke solenoid/relay.
 |---|---|
 | Gas menumpuk | Relief valve mekanis + `max_open_s` 120 detik |
 | Katup macet terbuka | Fail-closed saat boot/error; uji 100 siklus |
-| Solenoid rusak | Dioda flyback; jangan lepas saat menyala |
+| Kipas rusak | Dioda flyback (belum terpasang); jangan lepas kabel saat menyala |
 | Pin ESP32 rusak | Level shifter I2C; input analog ≤ VDD + 0,3 V. **Rangkaian 2 Des 2026 belum memakai shifter** — lihat §4 |
 | Brownout saat relay aktif | Catu 5 V ≥ 2 A + kapasitor 1000 µF |
-| Korsleting 12 V | Sekring 1 A pada jalur solenoid |
+| Korsleting 5 V | Sekring 1 A pada jalur catu 5 V ke relay/kipas |
 | Probe pH kering | Simpan di KCl; probe kering jadi lambat/rusak |
 
 Saat pengujian katup, arahkan outlet gas ke area berventilasi dan jauhkan dari api.
@@ -500,12 +571,15 @@ Saat pengujian katup, arahkan outlet gas ke area berventilasi dan jauhkan dari a
 ## 9. Checklist sebelum alat dinyalakan
 
 - [ ] GND ESP32, ADS, sensor, dan catu 5 V tersambung common
+- [ ] **GND modul MQ-3 bertemu GND ADS di satu titik** (ground bintang), bukan
+      berantai lewat breadboard — tanpa ini `mq3_v` bisa terbaca negatif (§7.6)
 - [ ] **Level shifter terpasang bila ADS VDD 5 V** — pada rangkaian 2 Des 2026
       **BELUM**, jadi pin GPIO21/22 berisiko; selesaikan §4 lebih dulu
 - [ ] ADS1115 terdeteksi di `0x48`
 - [ ] Pull-up DHT22 10 kΩ dan DS18B20 4,7 kΩ terpasang
-- [ ] Dioda flyback solenoid terpasang dengan polaritas benar
-- [ ] Relay default HIGH (katup tertutup) saat ESP32 boot
+- [ ] Relay default HIGH (kipas mati) saat ESP32 boot
+- [ ] Kipas DC 5 V terpasang di `NO`/GND, tidak ada jalur 12 V
+- [ ] Dioda flyback terpasang dengan polaritas benar — **belum, wajib sebelum pemakaian lama**
 - [ ] Tidak ada pin 5 V yang menempel ke GPIO ESP32
 - [ ] Probe pH di KCl, bukan kering
 - [ ] MQ-3 sudah burn-in ≥ 24 jam

@@ -86,6 +86,7 @@ Aturan:
 > 2. ~~**pH belum dikalibrasi**~~ → **SELESAI SEBAGIAN 2 Des 2026.** Titik 1 nyata di buffer pH 7 (2,500 V); titik 2 **diturunkan** dari slope asumsi 0,179 V/pH. Akurasi absolut belum terverifikasi dengan buffer 4,01/6,86 asli — tetap ditandai sebagai batasan.
 > 3. ~~**`RL` belum dipastikan**~~ → **SELESAI 2 Des 2026.** Terukur **1,0 kΩ**; `Rs`/`R0` dikoreksi ke 18,31 kΩ. Estimasi alkohol tidak berubah karena `RL` saling menghapus di `ratio`.
 > 4. **Level shifter tidak dipakai** → **risiko terbuka.** ADS VDD 5 V langsung ke GPIO21/22 (HARDWARE §4). Belum ada pengukuran SDA/SCL idle.
+> 5. **MQ-3 −0,038 V (4 Des 2026)** → **risiko terbuka, bukan masalah `RL`.** Tegangan negatif berarti offset GND/jalur 5 V heater, karena pembagi pasif tidak mungkin menghasilkan Vout < 0. Prosedur ukur di `HARDWARE-CHECK.md` §1.5 dan `HARDWARE.md` §7.6. Firmware kini punya `ADSRAW` + label `NEGATIF` di `STATUS` dan log min/max agregat. **Belum diukur** — alat masih bisa dipakai, tetapi otomasi alkohol jangan diandalkan sampai grounding beres.
 >
 > Sisa item 2 (akurasi pH) dan 4 (keamanan pin I2C) tidak memblokir firmware,
 > tetapi keduanya **wajib disebut** sebagai batasan di laporan akhir.
